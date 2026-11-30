@@ -114,6 +114,16 @@ pub fn settle() {
     }
 }
 
+/// Settles a same-batch focus leave-and-return before reading or writing the
+/// clipboard, so a keystroke arriving in the same event batch sees fresh
+/// owner state instead of waiting for `about_to_wait`.
+fn settle_regained() {
+    if FOCUS.with(Focus::take_regained) {
+        log::debug!("the keyboard focus left Patina");
+        with_threads(|threads, _| threads.focus_left());
+    }
+}
+
 /// Whether the clipboard is Wayland's, for this module to read and set:
 /// false on X11, and until winit has made a window.
 pub fn on_wayland() -> bool {
@@ -160,6 +170,7 @@ fn learn(state: &mut State, display: Option<RawDisplayHandle>) {
 /// which is the one pasted in, rather than leave the user to wonder.
 pub fn text(clipboard: Clipboard) -> Option<String> {
     let target = Target::of(&clipboard)?;
+    settle_regained();
     match with_threads(|threads, spawn| threads.paste(target, TIMEOUT, spawn))? {
         Ok(text) => text,
         Err(unanswered) => {
@@ -175,6 +186,7 @@ pub fn text(clipboard: Clipboard) -> Option<String> {
 /// Puts `text` on `clipboard`.
 pub fn set_text(clipboard: Clipboard, text: String) {
     if let Some(target) = Target::of(&clipboard) {
+        settle_regained();
         with_threads(|threads, spawn| threads.copy(target, text, spawn));
     }
 }
@@ -343,8 +355,17 @@ impl<Id: Copy + PartialEq> Focus<Id> {
     fn lost(&self, window: Id) {
         if self.window.get() == Some(window) {
             self.window.set(None);
+            self.lost.set(Some(window));
         }
-        self.lost.set(Some(window));
+    }
+
+    fn take_regained(&self) -> bool {
+        if self.regained.replace(false) {
+            self.lost.set(None);
+            true
+        } else {
+            false
+        }
     }
 
     /// Whether the focus has left Patina since this was last asked, after a
@@ -1268,6 +1289,23 @@ mod tests {
         assert!(!focus.left());
         focus.gained(2);
         assert!(!focus.left());
+    }
+
+    #[test]
+    fn unfocused_window_loss_does_not_overwrite_lost_focus() {
+        let focus = Focus::new();
+        focus.gained(1);
+        assert!(!focus.left());
+
+        // Focused window 1 loses focus, then an unfocused window 2 also reports
+        // loss before window 1 regains focus in the same batch.
+        focus.lost(1);
+        focus.lost(2);
+        focus.gained(1);
+        assert!(
+            focus.left(),
+            "unfocused window 2 must not overwrite window 1's lost focus"
+        );
     }
 
     /// The compositor's two selections as every handle sees them, and the
