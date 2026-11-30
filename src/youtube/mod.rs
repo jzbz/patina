@@ -318,7 +318,8 @@ pub fn clean_text(text: &str) -> String {
             space = true;
             continue;
         }
-        if count >= TITLE_LIMIT {
+        let needed = if space && !clean.is_empty() { 2 } else { 1 };
+        if count + needed > TITLE_LIMIT {
             break;
         }
         if space && !clean.is_empty() {
@@ -405,7 +406,7 @@ impl Video {
             Live::Live => LIVE_BADGE_SECS,
             Live::Upcoming => UPCOMING_BADGE_SECS,
         };
-        (now - self.live_seen.unwrap_or(0) <= lasts).then_some(live)
+        (now.saturating_sub(self.live_seen.unwrap_or(0)) <= lasts).then_some(live)
     }
 
     /// Takes in a newer answer about the same video, losing nothing known. An
@@ -957,5 +958,21 @@ mod tests {
         assert!(cancel.sleep(Duration::ZERO));
         cancel.cancel();
         assert!(!cancel.sleep(Duration::from_secs(60)));
+    }
+
+    #[test]
+    fn clean_text_respects_title_limit_and_live_badge_handles_extreme_timestamps() {
+        let input = format!("{} x", "a".repeat(TITLE_LIMIT - 1));
+        let cleaned = clean_text(&input);
+        assert!(
+            cleaned.chars().count() <= TITLE_LIMIT,
+            "clean_text exceeded TITLE_LIMIT ({TITLE_LIMIT}): got {}",
+            cleaned.chars().count()
+        );
+
+        let mut extreme = video("abcdefghijk");
+        extreme.live = Some(Live::Live);
+        extreme.live_seen = Some(i64::MIN);
+        assert_eq!(extreme.live_badge(100), None);
     }
 }

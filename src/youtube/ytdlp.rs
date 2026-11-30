@@ -420,6 +420,7 @@ fn flat_args() -> Vec<String> {
 /// process. `tail` keeps the end of too much rather than saying so.
 struct Reader {
     bytes: Arc<Mutex<Vec<u8>>>,
+    done: Arc<std::sync::atomic::AtomicBool>,
     ended: mpsc::Receiver<()>,
     limit: usize,
     tail: bool,
@@ -429,14 +430,22 @@ impl Reader {
     fn start(mut pipe: impl Read + Send + 'static, limit: usize, tail: bool) -> Self {
         let bytes = Arc::new(Mutex::new(Vec::new()));
         let filling = bytes.clone();
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop = done.clone();
         let (sender, ended) = mpsc::channel();
         let spawned = std::thread::Builder::new()
             .name("youtube-pipe".into())
             .spawn(move || {
                 let mut chunk = [0u8; 16 << 10];
-                while let Ok(count) = pipe.read(&mut chunk) {
-                    if count == 0 {
-                        break;
+                loop {
+                    let count = match pipe.read(&mut chunk) {
+                        Ok(0) => break,
+                        Ok(count) => count,
+                        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                        Err(_) => break,
+                    };
+                    if stop.load(std::sync::atomic::Ordering::Acquire) {
+                        continue;
                     }
                     let mut bytes = filling.lock().unwrap_or_else(|error| error.into_inner());
                     if tail || bytes.len() <= limit {
@@ -454,6 +463,7 @@ impl Reader {
         }
         Self {
             bytes,
+            done,
             ended,
             limit,
             tail,
@@ -473,7 +483,14 @@ impl Reader {
     /// What has been read, once the pipe has closed or `PIPE_WAIT` has passed.
     fn finish(self) -> Vec<u8> {
         let _ = self.ended.recv_timeout(PIPE_WAIT);
+        self.done.store(true, std::sync::atomic::Ordering::Release);
         std::mem::take(&mut *self.bytes.lock().unwrap_or_else(|error| error.into_inner()))
+    }
+}
+
+impl Drop for Reader {
+    fn drop(&mut self) {
+        self.done.store(true, std::sync::atomic::Ordering::Release);
     }
 }
 
@@ -1676,6 +1693,41 @@ mod tests {
             !search_url.contains("private"),
             "search_query leaked: {search_url}"
         );
+    }
+
+    #[test]
+    fn reader_retries_interrupted_reads() {
+        struct InterruptedOnce {
+            stage: u8,
+        }
+        impl Read for InterruptedOnce {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                match self.stage {
+                    0 => {
+                        self.stage = 1;
+                        let part = b"hello ";
+                        buf[..part.len()].copy_from_slice(part);
+                        Ok(part.len())
+                    }
+                    1 => {
+                        self.stage = 2;
+                        Err(std::io::Error::new(
+                            std::io::ErrorKind::Interrupted,
+                            "EINTR",
+                        ))
+                    }
+                    2 => {
+                        self.stage = 3;
+                        let part = b"world";
+                        buf[..part.len()].copy_from_slice(part);
+                        Ok(part.len())
+                    }
+                    _ => Ok(0),
+                }
+            }
+        }
+        let reader = Reader::start(InterruptedOnce { stage: 0 }, 1024, false);
+        assert_eq!(reader.finish(), b"hello world");
     }
 
     #[cfg(unix)]
