@@ -397,10 +397,16 @@ impl Endpoint {
         #[cfg(unix)]
         let _ = self.connect(id);
         #[cfg(windows)]
-        let _ = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(pipe_name(id));
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::SECURITY_IDENTIFICATION;
+            let _ = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                // Lets the server learn who connected but not act as them.
+                .security_qos_flags(SECURITY_IDENTIFICATION)
+                .open(pipe_name(id));
+        }
     }
 }
 
