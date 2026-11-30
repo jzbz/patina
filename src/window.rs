@@ -3861,19 +3861,6 @@ impl PlayerController {
             .borrow()
             .indices(&playlist_order(state))
             .len();
-        let durations: Vec<Option<f64>> = state
-            .playlist
-            .iter()
-            .map(|entry| {
-                if entry.current && state.duration > 0.0 {
-                    Some(state.duration)
-                } else if entry.from_network {
-                    None
-                } else {
-                    app.probe(&entry.filename).map(|probe| probe.duration)
-                }
-            })
-            .collect();
         let items = match count {
             0 => "Empty".to_owned(),
             1 => "1 item".to_owned(),
@@ -3883,9 +3870,30 @@ impl PlayerController {
         // every length is known.
         let summary = if selected > 0 {
             format!("{selected} of {count} selected")
-        } else if count > 0 && durations.iter().all(Option::is_some) {
-            let total: f64 = durations.iter().flatten().sum();
-            format!("{items} · {}", format_time(total))
+        } else if count > 0 {
+            let mut total = 0.0;
+            let mut all_known = true;
+            for entry in &state.playlist {
+                let duration = if entry.current && state.duration > 0.0 {
+                    Some(state.duration)
+                } else if entry.from_network {
+                    None
+                } else {
+                    app.probe(&entry.filename).map(|probe| probe.duration)
+                };
+                match duration {
+                    Some(seconds) => total += seconds,
+                    None => {
+                        all_known = false;
+                        break;
+                    }
+                }
+            }
+            if all_known {
+                format!("{items} · {}", format_time(total))
+            } else {
+                items
+            }
         } else {
             items
         };
@@ -6255,13 +6263,18 @@ fn reopenable_entries<'a>(
         .copied()
         .filter(|entry| entry.may_reopen(links))
         .collect();
+    let kept_paths: HashSet<&str> = kept.iter().map(|entry| entry.filename.as_str()).collect();
     let linked: Vec<String> = entries
         .iter()
-        .filter(|entry| crate::scheme::from_link(links, &entry.playlist))
+        .filter(|entry| {
+            kept_paths.contains(entry.filename.as_str())
+                && crate::scheme::from_link(links, &entry.playlist)
+        })
         .map(|entry| entry.filename.clone())
-        .filter(|path| kept.iter().any(|entry| entry.filename == *path))
         .collect();
-    crate::scheme::note_link_sources(links, &linked);
+    if !linked.is_empty() {
+        crate::scheme::note_link_sources(links, &linked);
+    }
     kept
 }
 
@@ -6662,7 +6675,7 @@ fn queue_steps(count: usize, at: usize) -> Vec<(usize, &'static str, Option<usiz
 /// opens them.
 fn loadfile(player: &Player, source: &str, mode: &str, index: Option<usize>) {
     let index = index.map_or_else(|| "-1".to_owned(), |index| index.to_string());
-    if std::path::Path::new(source).is_dir() {
+    if !util::is_url(source) && std::path::Path::new(source).is_dir() {
         player.command(&["loadfile", source, mode, &index, "directory-mode=recursive"]);
     } else {
         player.command(&["loadfile", source, mode, &index]);
