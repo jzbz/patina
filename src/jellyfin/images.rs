@@ -133,8 +133,8 @@ struct Key {
 
 /// What a worker sends back to the interface thread.
 enum Outcome {
-    Ready(Key, SharedPixelBuffer<Rgba8Pixel>),
-    Failed(Key, String),
+    Ready(Key, SharedPixelBuffer<Rgba8Pixel>, u64),
+    Failed(Key, String, u64),
     /// Every generation that wanted it had moved on.
     Skipped(Key),
 }
@@ -175,6 +175,7 @@ fn want(wants: &mut Vec<Want>, max_width: Option<u32>, stamp: Stamp) {
 struct Job {
     url: String,
     wants: Vec<Want>,
+    epoch: u64,
 }
 
 /// A URL a worker is fetching: the widths it is making, and those asked
@@ -182,6 +183,7 @@ struct Job {
 struct Running {
     widths: Vec<Option<u32>>,
     more: Vec<Want>,
+    epoch: u64,
 }
 
 #[derive(Default)]
@@ -215,11 +217,13 @@ impl Queue {
                     Running {
                         widths: wanted.iter().map(|want| want.max_width).collect(),
                         more: Vec::new(),
+                        epoch: job.epoch,
                     },
                 );
                 return Some(Job {
                     url: job.url,
                     wants: wanted,
+                    epoch: job.epoch,
                 });
             }
         }
@@ -233,12 +237,20 @@ struct Shared {
     queue: Mutex<Queue>,
     wake: Condvar,
     results: async_channel::Sender<Outcome>,
+    /// Incremented on `clear()` so in-flight fetches cannot re-populate disk
+    /// or memory caches after a sign-out or manual cache clear.
+    epoch: AtomicU64,
 }
 
 impl Shared {
     fn enqueue(&self, key: Key, stamp: Stamp) {
         let mut queue = lock(&self.queue);
-        if let Some(index) = queue.jobs.iter().position(|job| job.url == key.url) {
+        let epoch = self.epoch.load(Ordering::Acquire);
+        if let Some(index) = queue
+            .jobs
+            .iter()
+            .position(|job| job.url == key.url && job.epoch == epoch)
+        {
             let long = queue.jobs.len() > LONG_QUEUE;
             let Some(mut job) = queue.jobs.remove(index) else {
                 return;
@@ -251,7 +263,11 @@ impl Shared {
             } else {
                 queue.jobs.insert(index, job);
             }
-        } else if let Some(running) = queue.running.get_mut(&key.url) {
+        } else if let Some(running) = queue
+            .running
+            .get_mut(&key.url)
+            .filter(|running| running.epoch == epoch)
+        {
             // A width being made already reaches every waiter for it.
             if !running.widths.contains(&key.max_width) {
                 want(&mut running.more, key.max_width, stamp);
@@ -263,6 +279,7 @@ impl Shared {
                     max_width: key.max_width,
                     stamps: vec![stamp],
                 }],
+                epoch,
             });
             drop(queue);
             self.wake.notify_one();
@@ -274,8 +291,9 @@ impl Shared {
             // A panic while fetching or decoding must not take the worker
             // with it, or the URL would stay marked as running and never be
             // asked for again.
-            let image = std::panic::catch_unwind(AssertUnwindSafe(|| self.obtain(&job.url)))
-                .unwrap_or_else(|_| Err("the worker panicked".into()));
+            let image =
+                std::panic::catch_unwind(AssertUnwindSafe(|| self.obtain(&job.url, job.epoch)))
+                    .unwrap_or_else(|_| Err("the worker panicked".into()));
             let mut widths: Vec<Option<u32>> =
                 job.wants.iter().map(|want| want.max_width).collect();
             loop {
@@ -291,8 +309,8 @@ impl Shared {
                                 .map_err(|_| "the worker panicked".to_owned())
                         });
                         match made {
-                            Ok(buffer) => Outcome::Ready(key, buffer),
-                            Err(error) => Outcome::Failed(key, error),
+                            Ok(buffer) => Outcome::Ready(key, buffer, job.epoch),
+                            Err(error) => Outcome::Failed(key, error, job.epoch),
                         }
                     })
                     .collect();
@@ -303,7 +321,21 @@ impl Shared {
                 for outcome in outcomes {
                     let _ = self.results.try_send(outcome);
                 }
-                let more = match queue.running.get_mut(&job.url) {
+                if self.epoch.load(Ordering::Acquire) != job.epoch {
+                    if queue
+                        .running
+                        .get(&job.url)
+                        .is_some_and(|running| running.epoch == job.epoch)
+                    {
+                        queue.running.remove(&job.url);
+                    }
+                    break;
+                }
+                let more = match queue
+                    .running
+                    .get_mut(&job.url)
+                    .filter(|running| running.epoch == job.epoch)
+                {
                     Some(running) if !running.more.is_empty() => {
                         let more: Vec<Option<u32>> =
                             running.more.drain(..).map(|want| want.max_width).collect();
@@ -313,7 +345,13 @@ impl Shared {
                     _ => Vec::new(),
                 };
                 if more.is_empty() {
-                    queue.running.remove(&job.url);
+                    if queue
+                        .running
+                        .get(&job.url)
+                        .is_some_and(|running| running.epoch == job.epoch)
+                    {
+                        queue.running.remove(&job.url);
+                    }
                     break;
                 }
                 widths = more;
@@ -338,7 +376,7 @@ impl Shared {
     }
 
     /// The image from the disk cache, or else from the server.
-    fn obtain(&self, url: &str) -> Result<image::DynamicImage, String> {
+    fn obtain(&self, url: &str, epoch: u64) -> Result<image::DynamicImage, String> {
         if let Some(disk) = &self.disk
             && let Some(bytes) = disk.read(url)
         {
@@ -353,8 +391,13 @@ impl Shared {
         let bytes = (self.fetch)(url)?;
         // Decoded before it is kept, so an error page is never cached.
         let image = decode_image(&bytes)?;
-        if let Some(disk) = &self.disk {
+        if let Some(disk) = &self.disk
+            && self.epoch.load(Ordering::Acquire) == epoch
+        {
             disk.write(url, &bytes);
+            if self.epoch.load(Ordering::Acquire) != epoch {
+                disk.remove(url);
+            }
         }
         Ok(image)
     }
@@ -421,6 +464,7 @@ impl Images {
             queue: Mutex::new(Queue::default()),
             wake: Condvar::new(),
             results,
+            epoch: AtomicU64::new(0),
         });
         for _ in 0..options.workers.max(1) {
             let shared = shared.clone();
@@ -484,15 +528,21 @@ impl Images {
     }
 
     fn receive(&self, outcome: Outcome) {
+        let current_epoch = self.0.shared.epoch.load(Ordering::Acquire);
         let mut state = self.0.state.borrow_mut();
         let (key, image) = match outcome {
-            Outcome::Ready(key, buffer) => {
+            Outcome::Ready(_, _, epoch) | Outcome::Failed(_, _, epoch)
+                if epoch != current_epoch =>
+            {
+                return;
+            }
+            Outcome::Ready(key, buffer, _) => {
                 let bytes = buffer.width() as usize * buffer.height() as usize * 4;
                 let image = Image::from_rgba8(buffer);
                 state.memory.insert(key.clone(), image.clone(), bytes);
                 (key, Some(image))
             }
-            Outcome::Failed(key, error) => {
+            Outcome::Failed(key, error, _) => {
                 log::debug!("could not load the image {}: {error}", key.url);
                 state
                     .failed
@@ -539,13 +589,20 @@ impl Images {
     }
 
     /// Forgets every image, in memory at once and on disk on a thread of
-    /// its own; the receiver gets () when the files are gone. Requests on
-    /// their way still arrive.
+    /// its own; the receiver gets () when the files are gone. In-flight
+    /// requests started before `clear()` are discarded on completion.
     pub fn clear(&self) -> async_channel::Receiver<()> {
+        {
+            let mut queue = lock(&self.0.shared.queue);
+            self.0.shared.epoch.fetch_add(1, Ordering::AcqRel);
+            queue.jobs.clear();
+            queue.running.clear();
+        }
         {
             let mut state = self.0.state.borrow_mut();
             state.memory.clear();
             state.failed.clear();
+            state.waiting.clear();
         }
         self.on_disk((), Disk::clear)
     }
@@ -1495,5 +1552,35 @@ mod tests {
         assert!(placeholder("not a hash", 200, 300).is_none());
         assert!(placeholder("", 200, 300).is_none());
         assert!(placeholder(&hash[..hash.len() - 2], 200, 300).is_none());
+    }
+
+    #[test]
+    fn clear_discards_in_flight_fetches_from_disk_and_memory() {
+        let folder = Folder::new("clear-inflight");
+        let dir = folder.0.clone();
+        let poster = png(40, 60);
+        let (fetch, server) = stand_in(move |_| Ok(poster.clone()));
+        let (images, results) = Images::start(one_worker(Some(dir.clone())), fetch);
+        let generation = Generation::default();
+        let url = "http://127.0.0.1/signed-out-poster/gate";
+
+        let calls = ask(&images, &generation, url);
+        server.started.recv().unwrap();
+
+        // Clear while the fetch is in flight, then release the worker.
+        answer(images.clear());
+        server.release.send(()).unwrap();
+        pump(&images, &results, 1);
+
+        assert_eq!(calls.get(), 0, "stale pre-clear waiter must not fire");
+        assert_eq!(
+            answer(images.disk_usage()),
+            0,
+            "in-flight fetch from before clear() must not write to disk"
+        );
+        assert!(
+            images.0.state.borrow().memory.entries.is_empty(),
+            "in-flight fetch from before clear() must not populate memory"
+        );
     }
 }

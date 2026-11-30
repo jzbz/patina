@@ -711,13 +711,26 @@ impl Session {
         });
         self.store.borrow_mut().add(server.clone());
         self.expired.borrow_mut().retain(|id| *id != server.id);
-        let mut accounts = self.accounts.borrow_mut();
-        let replaced = accounts
-            .iter()
-            .position(|account| account.server.id == server.id)
-            .map(|at| accounts.remove(at))
-            .filter(|old| old.server.user_id != server.user_id);
-        accounts.push(Account { server, client });
+        let (replaced, stale_base) = {
+            let mut accounts = self.accounts.borrow_mut();
+            let old = accounts
+                .iter()
+                .position(|account| account.server.id == server.id)
+                .map(|at| accounts.remove(at));
+            let stale_base = old.as_ref().and_then(|old| {
+                let old_base = old.client.base();
+                (old_base != client.base()
+                    && !accounts.iter().any(|other| other.client.base() == old_base))
+                .then(|| old_base.clone())
+            });
+            let user_id = server.user_id.clone();
+            accounts.push(Account { server, client });
+            let replaced = old.filter(|old| old.server.user_id != user_id);
+            (replaced, stale_base)
+        };
+        if let Some(base) = stale_base {
+            self.clients.remove(&base);
+        }
         replaced
     }
 
@@ -1923,6 +1936,27 @@ mod tests {
             *heard.changes.borrow(),
             [(Change::SignedIn("s1".into()), u("u9"))]
         );
+    }
+
+    #[test]
+    fn replacing_server_at_new_address_removes_old_client_from_clients() {
+        let folder = Folder::new("replace-address");
+        let session = session(&folder);
+        let mut old_server = server("s1", "u1");
+        old_server.address = "http://old.example:8096".into();
+        session.add_account(old_server, "old-token").unwrap();
+
+        let mut new_server = server("s1", "u1");
+        new_server.address = "https://new.example".into();
+        session.add_account(new_server, "new-token").unwrap();
+
+        let old_url = Url::parse("http://old.example:8096/Items/1/Images/Primary").unwrap();
+        assert!(
+            session.clients.for_url(&old_url).is_none(),
+            "old client token must be removed when server address changes"
+        );
+        let new_url = Url::parse("https://new.example/Items/1/Images/Primary").unwrap();
+        assert!(session.clients.for_url(&new_url).is_some());
     }
 
     /// A playback that began under one user and reports after another has
