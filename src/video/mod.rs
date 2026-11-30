@@ -99,40 +99,36 @@ impl Renderer {
         })
     }
 
-    /// Renders a frame if needed. Returns the new image when the texture was
-    /// recreated.
-    fn render(&mut self, width: u32, height: u32) -> Result<Option<slint::Image>, String> {
+    /// Renders a frame if needed, installing the new texture via `set_frame`
+    /// before releasing the previous one.
+    fn render(
+        &mut self,
+        width: u32,
+        height: u32,
+        set_frame: &dyn Fn(slint::Image),
+    ) -> Result<(), String> {
         // Always ask mpv for its update flags, which also acknowledges them.
         let frame_ready = self.context.frame_ready();
         if width == 0 || height == 0 {
-            return Ok(None);
+            return Ok(());
         }
-        let mut image = None;
-        if self
+        let replacement = if self
             .target
             .as_ref()
             .is_none_or(|t| t.width != width || t.height != height)
         {
             // Create the replacement first so it never reuses the texture name
             // of the image Slint is still holding.
-            let target = self.create_target(width, height)?;
-            self.delete_target();
-            // SAFETY: the texture is a complete RGBA 2D texture of this context
-            // that stays alive until the next resize or teardown, and Slint only
-            // uses it on this context.
-            image = Some(unsafe {
-                slint::BorrowedOpenGLTextureBuilder::new_gl_2d_rgba_texture(
-                    target.texture.0,
-                    (width, height).into(),
-                )
-                .origin(slint::BorrowedOpenGLTextureOrigin::TopLeft)
-                .build()
-            });
-            self.target = Some(target);
-        }
+            Some(self.create_target(width, height)?)
+        } else {
+            None
+        };
 
-        if frame_ready || image.is_some() {
-            let target = self.target.as_ref().expect("target exists");
+        if frame_ready || replacement.is_some() {
+            let target = replacement
+                .as_ref()
+                .or(self.target.as_ref())
+                .expect("target exists");
             let saved = GlState::save(&self.gl);
             // SAFETY: the framebuffer is complete and belongs to the current
             // context.
@@ -149,7 +145,8 @@ impl Renderer {
                     false,
                 )
             };
-            if let Some(dump) = &mut self.dump
+            if result.is_ok()
+                && let Some(dump) = &mut self.dump
                 && dump.due()
             {
                 // mpv leaves its own framebuffers bound; read ours.
@@ -161,80 +158,116 @@ impl Renderer {
                 dump_frame(&self.gl, dump, width, height);
             }
             saved.restore(&self.gl);
-            result.map_err(|error| error.to_string())?;
+            if let Err(error) = result {
+                if let Some(replacement) = replacement {
+                    self.destroy_target(replacement);
+                }
+                return Err(error.to_string());
+            }
         }
-        Ok(image)
+
+        if let Some(replacement) = replacement {
+            // SAFETY: the texture is a complete RGBA 2D texture of this context
+            // that stays alive until the next resize or teardown, and Slint only
+            // uses it on this context.
+            let image = unsafe {
+                slint::BorrowedOpenGLTextureBuilder::new_gl_2d_rgba_texture(
+                    replacement.texture.0,
+                    (width, height).into(),
+                )
+                .origin(slint::BorrowedOpenGLTextureOrigin::TopLeft)
+                .build()
+            };
+            // Replace Slint's image before deleting the old texture so Slint
+            // never holds a deleted texture ID.
+            set_frame(image);
+            if let Some(old) = self.target.replace(replacement) {
+                self.destroy_target(old);
+            }
+        }
+        Ok(())
     }
 
     fn create_target(&self, width: u32, height: u32) -> Result<Target, String> {
         let gl = &self.gl;
         let saved = GlState::save(gl);
         // SAFETY: plain object creation on the current context; bindings are
-        // restored afterwards.
+        // restored afterwards regardless of whether creation fails.
         let result = unsafe {
-            let texture = gl.create_texture()?;
-            gl.bind_texture(glow::TEXTURE_2D, Some(texture));
-            let internal_format = if gl.version().is_embedded && gl.version().major < 3 {
-                glow::RGBA
-            } else {
-                glow::RGBA8
-            };
-            gl.tex_image_2d(
-                glow::TEXTURE_2D,
-                0,
-                internal_format as i32,
-                width as i32,
-                height as i32,
-                0,
-                glow::RGBA,
-                glow::UNSIGNED_BYTE,
-                glow::PixelUnpackData::Slice(None),
-            );
-            for (parameter, value) in [
-                (glow::TEXTURE_MIN_FILTER, glow::LINEAR),
-                (glow::TEXTURE_MAG_FILTER, glow::LINEAR),
-                (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
-                (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
-            ] {
-                gl.tex_parameter_i32(glow::TEXTURE_2D, parameter, value as i32);
-            }
-            let framebuffer = gl.create_framebuffer()?;
-            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(framebuffer));
-            gl.framebuffer_texture_2d(
-                glow::FRAMEBUFFER,
-                glow::COLOR_ATTACHMENT0,
-                glow::TEXTURE_2D,
-                Some(texture),
-                0,
-            );
-            let status = gl.check_framebuffer_status(glow::FRAMEBUFFER);
-            if status == glow::FRAMEBUFFER_COMPLETE {
-                Ok(Target {
-                    texture,
-                    framebuffer,
-                    width,
-                    height,
-                })
-            } else {
-                gl.delete_framebuffer(framebuffer);
-                gl.delete_texture(texture);
-                Err(format!(
-                    "video framebuffer is incomplete (status {status:#x})"
-                ))
-            }
+            gl.create_texture().and_then(|texture| {
+                gl.bind_texture(glow::TEXTURE_2D, Some(texture));
+                let internal_format = if gl.version().is_embedded && gl.version().major < 3 {
+                    glow::RGBA
+                } else {
+                    glow::RGBA8
+                };
+                gl.tex_image_2d(
+                    glow::TEXTURE_2D,
+                    0,
+                    internal_format as i32,
+                    width as i32,
+                    height as i32,
+                    0,
+                    glow::RGBA,
+                    glow::UNSIGNED_BYTE,
+                    glow::PixelUnpackData::Slice(None),
+                );
+                for (parameter, value) in [
+                    (glow::TEXTURE_MIN_FILTER, glow::LINEAR),
+                    (glow::TEXTURE_MAG_FILTER, glow::LINEAR),
+                    (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
+                    (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
+                ] {
+                    gl.tex_parameter_i32(glow::TEXTURE_2D, parameter, value as i32);
+                }
+                let framebuffer = match gl.create_framebuffer() {
+                    Ok(framebuffer) => framebuffer,
+                    Err(error) => {
+                        gl.delete_texture(texture);
+                        return Err(error);
+                    }
+                };
+                gl.bind_framebuffer(glow::FRAMEBUFFER, Some(framebuffer));
+                gl.framebuffer_texture_2d(
+                    glow::FRAMEBUFFER,
+                    glow::COLOR_ATTACHMENT0,
+                    glow::TEXTURE_2D,
+                    Some(texture),
+                    0,
+                );
+                let status = gl.check_framebuffer_status(glow::FRAMEBUFFER);
+                if status == glow::FRAMEBUFFER_COMPLETE {
+                    Ok(Target {
+                        texture,
+                        framebuffer,
+                        width,
+                        height,
+                    })
+                } else {
+                    gl.delete_framebuffer(framebuffer);
+                    gl.delete_texture(texture);
+                    Err(format!(
+                        "video framebuffer is incomplete (status {status:#x})"
+                    ))
+                }
+            })
         };
         saved.restore(gl);
         result
     }
 
+    fn destroy_target(&self, target: Target) {
+        // SAFETY: both objects belong to the current context and are no
+        // longer referenced by an image Slint will draw.
+        unsafe {
+            self.gl.delete_framebuffer(target.framebuffer);
+            self.gl.delete_texture(target.texture);
+        }
+    }
+
     fn delete_target(&mut self) {
         if let Some(target) = self.target.take() {
-            // SAFETY: both objects belong to the current context and are no
-            // longer referenced by an image Slint will draw.
-            unsafe {
-                self.gl.delete_framebuffer(target.framebuffer);
-                self.gl.delete_texture(target.texture);
-            }
+            self.destroy_target(target);
         }
     }
 }
@@ -449,13 +482,9 @@ pub fn attach<C: ComponentHandle + 'static>(
                     let size = component.window().size();
                     (size.width, size.height)
                 });
-                match renderer.render(width, height) {
-                    Ok(Some(image)) => (hooks.set_frame)(image),
-                    Ok(None) => {}
-                    Err(error) => {
-                        log::error!("{error}");
-                        (hooks.error)(format!("Video output failed: {error}"));
-                    }
+                if let Err(error) = renderer.render(width, height, &*hooks.set_frame) {
+                    log::error!("{error}");
+                    (hooks.error)(format!("Video output failed: {error}"));
                 }
             }
             RenderingState::AfterRendering => {
@@ -465,6 +494,7 @@ pub fn attach<C: ComponentHandle + 'static>(
             }
             RenderingState::RenderingTeardown => {
                 log::debug!("video renderer torn down");
+                (hooks.set_frame)(slint::Image::default());
                 renderer = None;
             }
             _ => {}
