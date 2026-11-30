@@ -230,15 +230,23 @@ fn uri_path(uri: &str, windows: bool) -> Option<String> {
     let mut bytes = Vec::with_capacity(path.len());
     let mut iter = path.bytes();
     while let Some(byte) = iter.next() {
-        if byte == b'%' {
-            let hex: Vec<u8> = iter.by_ref().take(2).collect();
-            let value = std::str::from_utf8(&hex)
-                .ok()
-                .and_then(|hex| u8::from_str_radix(hex, 16).ok())?;
-            bytes.push(value);
+        let decoded = if byte == b'%' {
+            let (Some(hi), Some(lo)) = (iter.next(), iter.next()) else {
+                return None;
+            };
+            if !hi.is_ascii_hexdigit() || !lo.is_ascii_hexdigit() {
+                return None;
+            }
+            let hex = [hi, lo];
+            let hex = std::str::from_utf8(&hex).ok()?;
+            u8::from_str_radix(hex, 16).ok()?
         } else {
-            bytes.push(byte);
+            byte
+        };
+        if decoded == 0 {
+            return None;
         }
+        bytes.push(decoded);
     }
     let path = String::from_utf8(bytes).ok()?;
     // file:///C:/Videos on Windows: a slash, an ASCII drive letter and a
@@ -422,6 +430,20 @@ mod tests {
             "#EXTM3U\n\
              #EXTINF:-1,Song\n/music/song.flac\n\
              #EXTINF:-1,Episode /etc/passwd  Two\nhttps://a/v.mp4\n"
+        );
+    }
+
+    #[test]
+    fn uri_path_rejects_malformed_percent_escapes_and_nul() {
+        assert_eq!(uri_path("file:///tmp/a%a", false), None);
+        assert_eq!(uri_path("file:///tmp/a%", false), None);
+        assert_eq!(uri_path("file:///tmp/%+a", false), None);
+        assert_eq!(uri_path("file:///tmp/%+0", false), None);
+        assert_eq!(uri_path("file:///tmp/%00", false), None);
+        assert_eq!(uri_path("file:///tmp/a\0b", false), None);
+        assert_eq!(
+            uri_path("file:///tmp/a%20b.mkv", false).as_deref(),
+            Some("/tmp/a b.mkv")
         );
     }
 }
