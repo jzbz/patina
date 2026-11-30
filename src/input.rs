@@ -230,6 +230,7 @@ fn quote_argument(arg: &str) -> String {
                 quoted.push(c);
             }
             '\n' => quoted.push_str("\\n"),
+            '\r' => quoted.push_str("\\r"),
             '\t' => quoted.push_str("\\t"),
             c => quoted.push(c),
         }
@@ -264,6 +265,9 @@ impl Binding {
             return None;
         }
         if patina {
+            if command.contains(['\n', '\r', '#']) {
+                return None;
+            }
             return Some(Binding::Patina(command.to_owned()));
         }
         split_commands(command)
@@ -298,6 +302,7 @@ impl Bindings {
             let (patina, line) = match line
                 .strip_prefix("#@patina")
                 .or_else(|| line.strip_prefix("#@iina"))
+                .filter(|rest| rest.starts_with(char::is_whitespace))
             {
                 Some(rest) => (true, rest.trim_start()),
                 None if line.starts_with('#') || line.is_empty() => continue,
@@ -372,7 +377,17 @@ impl Bindings {
         for (combo, binding) in self.iter() {
             let line = match binding {
                 Binding::Mpv(_) => format!("{} {}\n", combo.conf_name(), binding.conf_command()),
-                Binding::Patina(action) => format!("#@patina {} {action}\n", combo.conf_name()),
+                Binding::Patina(action) => {
+                    let clean: String = action
+                        .chars()
+                        .take_while(|&c| !matches!(c, '\n' | '\r' | '#'))
+                        .collect();
+                    let clean = clean.trim();
+                    if clean.is_empty() {
+                        continue;
+                    }
+                    format!("#@patina {} {clean}\n", combo.conf_name())
+                }
             };
             conf.push_str(&line);
         }
@@ -423,6 +438,7 @@ pub fn split_commands(text: &str) -> Option<Vec<Vec<String>>> {
                         '"' => break,
                         '\\' => match chars.next()? {
                             'n' => current.push('\n'),
+                            'r' => current.push('\r'),
                             't' => current.push('\t'),
                             other => current.push(other),
                         },
@@ -770,5 +786,36 @@ mod tests {
             "every default binding is unique and valid"
         );
         assert!(!conf.contains("PRIMARY") && !conf.contains("SECONDARY"));
+    }
+
+    #[test]
+    fn patina_bindings_reject_newlines_and_require_marker_whitespace() {
+        assert_eq!(Binding::from_command("open-file\nSPACE quit", true), None);
+        assert_eq!(Binding::from_command("open-file\rSPACE quit", true), None);
+        assert_eq!(Binding::from_command("open-file # comment", true), None);
+
+        let mut bindings = Bindings::default();
+        bindings.set(
+            KeyCombo::parse("a").unwrap(),
+            Binding::Patina("open-file\nSPACE quit".into()),
+        );
+        let reparsed = Bindings::parse(&bindings.to_conf());
+        assert!(
+            reparsed.get(&KeyCombo::parse("SPACE").unwrap()).is_none(),
+            "newline in Patina action must not inject a second binding"
+        );
+
+        let quoted = quote_argument("hello\rworld");
+        assert!(
+            !quoted.contains('\r'),
+            "quote_argument must escape CR: {quoted:?}"
+        );
+
+        let comments = Bindings::parse("#@iina-preset a quit\n#@patina-note b quit\n");
+        assert_eq!(
+            comments.iter().count(),
+            0,
+            "marker comments without following whitespace must not parse as bindings"
+        );
     }
 }
