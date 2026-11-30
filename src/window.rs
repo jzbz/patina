@@ -1835,10 +1835,15 @@ impl PlayerController {
         osd.set_detail(detail.into());
         osd.set_progress(progress.map_or(-1.0, |p| p.clamp(0.0, 1.0) as f32));
         osd.set_visible(true);
+        let seconds = if timeout.is_finite() {
+            timeout.clamp(0.3, 60.0)
+        } else {
+            1.5
+        };
         let window = self.window.as_weak();
         self.osd_timer.start(
             TimerMode::SingleShot,
-            Duration::from_secs_f32(timeout.max(0.3)),
+            Duration::from_secs_f32(seconds),
             move || {
                 if let Some(window) = window.upgrade() {
                     window.global::<Osd>().set_visible(false);
@@ -2117,7 +2122,9 @@ impl PlayerController {
             }
             // One of the source's audio streams a transcode doesn't carry.
             if property == "aid" && id < 0 {
-                this.choose_jellyfin_audio(-id - 1);
+                if let Some(index) = decode_jellyfin_stream_id(id) {
+                    this.choose_jellyfin_audio(index);
+                }
                 return;
             }
             if id > 0 {
@@ -4682,16 +4689,17 @@ impl PlayerController {
                 item.title = label.clone().into();
             }
         }
-        items.extend(playing.other_audio().map(|stream| {
-            TrackItem {
-                id: -(stream.index + 1),
+        items.extend(playing.other_audio().filter_map(|stream| {
+            let id = encode_jellyfin_stream_id(stream.index)?;
+            Some(TrackItem {
+                id,
                 title: playing
                     .stream_label(stream.index)
                     .unwrap_or_default()
                     .into(),
                 detail: "transcoded by the server".into(),
                 selected: false,
-            }
+            })
         }));
         ModelRc::new(VecModel::from(items))
     }
@@ -4741,16 +4749,17 @@ impl PlayerController {
                 item.title = label.into();
             }
         }
-        items.extend(playing.burnable().map(|stream| {
-            TrackItem {
-                id: -(stream.index + 1),
+        items.extend(playing.burnable().filter_map(|stream| {
+            let id = encode_jellyfin_stream_id(stream.index)?;
+            Some(TrackItem {
+                id,
                 title: playing
                     .stream_label(stream.index)
                     .unwrap_or_default()
                     .into(),
                 detail: "burned in by the server".into(),
                 selected: burned == Some(stream.index),
-            }
+            })
         }));
         ModelRc::new(VecModel::from(items))
     }
@@ -4764,7 +4773,10 @@ impl PlayerController {
             return false;
         };
         let index = if id < 0 {
-            -id - 1
+            let Some(index) = decode_jellyfin_stream_id(id) else {
+                return false;
+            };
+            index
         } else if playing.burned_in().is_some() {
             // None, or one the user added, which mpv shows once the
             // server burns in nothing.
@@ -6689,6 +6701,22 @@ fn leaves_full_screen(combo: &KeyCombo, binding: &Binding) -> bool {
             if commands == &[vec!["set".to_owned(), "fullscreen".to_owned(), "no".to_owned()]])
 }
 
+/// Encodes a non-negative Jellyfin stream index as a negative TrackItem id
+/// (`0 -> -1`, `1 -> -2`, ...), rejecting negative indices and `i32::MAX`.
+fn encode_jellyfin_stream_id(index: i32) -> Option<i32> {
+    (index >= 0)
+        .then(|| index.checked_add(1).and_then(i32::checked_neg))
+        .flatten()
+}
+
+/// Decodes a negative TrackItem id back to a Jellyfin stream index,
+/// rejecting non-negative ids and `i32::MIN`.
+fn decode_jellyfin_stream_id(id: i32) -> Option<i32> {
+    (id < 0)
+        .then(|| id.checked_neg().and_then(|value| value.checked_sub(1)))
+        .flatten()
+}
+
 /// mpv's tracks, as a Jellyfin playback maps them to the server's streams.
 fn mpv_tracks(state: &PlaybackState) -> Vec<playback::MpvTrack> {
     state
@@ -7191,6 +7219,73 @@ mod tests {
             weak_tiles.upgrade().is_none(),
             "trickplay tiles and client token must be dropped on sign-out"
         );
+
+        controller.close();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn osd_timeout_and_jellyfin_stream_ids_handle_extreme_values() {
+        let Some((_app, controller, root)) = controller_for_test("rv019-test") else {
+            return;
+        };
+
+        // Non-finite or huge OSD timeouts must not panic Duration::from_secs_f32.
+        controller.show_osd_for("Test", "", None, f32::INFINITY);
+        controller.show_osd_for("Test", "", None, f32::NAN);
+        controller.show_osd_for("Test", "", None, 1e30);
+
+        // Extreme or negative Jellyfin stream indices must not overflow or collide
+        // with positive mpv track ids.
+        let playing = playback::Playing {
+            entry: session::entry_url("srv1", "item1").unwrap(),
+            server_id: "srv1".into(),
+            user_id: "user1".into(),
+            item_id: "item1".into(),
+            title: "Movie".into(),
+            audio_only: false,
+            has_lyrics: false,
+            play_session_id: None,
+            media_source_id: "src-1".into(),
+            live_stream_id: None,
+            method: crate::jellyfin::models::PlayMethod::Transcode,
+            streams: vec![
+                crate::jellyfin::models::MediaStream {
+                    kind: StreamKind::Audio,
+                    index: i32::MAX,
+                    ..Default::default()
+                },
+                crate::jellyfin::models::MediaStream {
+                    kind: StreamKind::Audio,
+                    index: -5,
+                    ..Default::default()
+                },
+                crate::jellyfin::models::MediaStream {
+                    kind: StreamKind::Subtitle,
+                    index: i32::MAX,
+                    delivery_method: Some(crate::jellyfin::models::DeliveryMethod::Encode),
+                    ..Default::default()
+                },
+            ],
+            external: Vec::new(),
+            audio: Some(1),
+            subtitle: None,
+            start: 0.0,
+            shown: playback::Shown::default(),
+            versions: Vec::new(),
+            trickplay: Vec::new(),
+            duration: Some(100.0),
+            bitrate: None,
+        };
+        *controller.jellyfin.borrow_mut() = Some(playing);
+        let state = controller.state.borrow();
+        let audio = controller.audio_track_model(&state);
+        assert!(audio.iter().all(|item| item.id <= 0));
+        let subs = controller.sub_track_model(&state);
+        assert!(subs.iter().all(|item| item.id <= 0));
+        drop(state);
+
+        assert!(!controller.choose_jellyfin_subtitle(i32::MIN));
 
         controller.close();
         let _ = std::fs::remove_dir_all(&root);
