@@ -520,8 +520,8 @@ fn watch(values: &Values, watched: &[String]) -> Vec<InspectorRow> {
 /// `file-local-options/…`).
 fn secret(name: &str) -> bool {
     name.trim()
-        .to_ascii_lowercase()
-        .ends_with("http-header-fields")
+        .split('/')
+        .any(|part| part.eq_ignore_ascii_case("http-header-fields"))
 }
 
 /// Any mpv value as text.
@@ -663,6 +663,26 @@ mod tests {
             } else {
                 assert_eq!(shown, "(hidden)", "{}", row.label);
             }
+        }
+    }
+
+    #[test]
+    fn watching_http_header_sub_properties_shows_no_token() {
+        let header = Node::String("Authorization: MediaBrowser Token=\"abc123\"".into());
+        let mut values = Values::new();
+        let watched: Vec<String> = [
+            "http-header-fields/0",
+            "file-local-options/http-header-fields/0",
+            "options/HTTP-Header-Fields/count",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        for name in &watched {
+            values.insert(name.clone(), Ok(header.clone()));
+        }
+        let rows = watch(&values, &watched);
+        for row in rows.iter().filter(|row| row.removable) {
+            assert_eq!(row.value.to_string(), "(hidden)", "{}", row.label);
         }
     }
 }
