@@ -3046,28 +3046,11 @@ impl PlayerController {
             return;
         };
         let (w, h) = video.oriented_size();
-        if w <= 0 || h <= 0 {
+        let Some((width, height)) =
+            fit_video_size((w, h), scale, initial, self.monitor_logical_size())
+        else {
             return;
-        }
-        let (mut width, mut height) = (w as f64 * scale, h as f64 * scale);
-        if let Some((screen_w, screen_h)) = self.monitor_logical_size() {
-            // Leave room for panels; an initial fit uses at most 85% of the
-            // screen, an explicit "fit to screen" all of it.
-            let limit = if initial { SCREEN_SHARE } else { 1.0 };
-            let factor = (screen_w * limit / width).min(screen_h * limit / height);
-            if factor < 1.0 || scale.is_infinite() {
-                width *= factor;
-                height *= factor;
-            }
-        } else if scale.is_infinite() {
-            return;
-        }
-        let min = (360.0, 220.0);
-        if width < min.0 || height < min.1 {
-            let factor = (min.0 / width).max(min.1 / height);
-            width *= factor;
-            height *= factor;
-        }
+        };
         log::debug!("fitting the window to {width:.0}×{height:.0} for {w}×{h} video at {scale}×");
         self.note_size_before_video();
         let size = slint::LogicalSize::new(width as f32, height as f32);
@@ -3304,11 +3287,8 @@ impl PlayerController {
             .as_ref()
             .map(|v| v.oriented_size())
             .unwrap_or((16, 9));
-        let width = 400.0f32;
-        self.resize_window(slint::LogicalSize::new(
-            width,
-            width * h as f32 / w.max(1) as f32,
-        ));
+        let (width, height) = pip_size((w, h), self.monitor_logical_size());
+        self.resize_window(slint::LogicalSize::new(width, height));
     }
 
     // ---- Music mode -----------------------------------------------------
@@ -6247,6 +6227,74 @@ fn fit_default(screen: Option<(f64, f64)>) -> (f64, f64) {
     ((width * factor).round(), (height * factor).round())
 }
 
+/// Window size for a video of `video` pixels scaled by `scale` (with
+/// `f64::INFINITY` filling the screen).
+fn fit_video_size(
+    video: (i64, i64),
+    scale: f64,
+    initial: bool,
+    screen: Option<(f64, f64)>,
+) -> Option<(f64, f64)> {
+    const MIN_W: f64 = 360.0;
+    const MIN_H: f64 = 220.0;
+    const FALLBACK_MAX: f64 = 16384.0;
+
+    let (w, h) = video;
+    if w <= 0 || h <= 0 || scale.is_nan() || scale <= 0.0 {
+        return None;
+    }
+    let (w, h) = (w as f64, h as f64);
+    let screen =
+        screen.filter(|(sw, sh)| sw.is_finite() && sh.is_finite() && *sw > 0.0 && *sh > 0.0);
+    let (mut width, mut height, max_w, max_h) = if let Some((screen_w, screen_h)) = screen {
+        // Leave room for panels; an initial fit uses at most 85% of the
+        // screen, an explicit "fit to screen" all of it.
+        let limit = if initial { SCREEN_SHARE } else { 1.0 };
+        let cap_w = screen_w * limit;
+        let cap_h = screen_h * limit;
+        let max_factor = (cap_w / w).min(cap_h / h);
+        let factor = scale.min(max_factor);
+        (w * factor, h * factor, cap_w.max(MIN_W), cap_h.max(MIN_H))
+    } else if scale.is_infinite() {
+        return None;
+    } else {
+        let width = w * scale;
+        let height = h * scale;
+        if !width.is_finite() || !height.is_finite() {
+            return None;
+        }
+        (width, height, FALLBACK_MAX, FALLBACK_MAX)
+    };
+    if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+        return None;
+    }
+    if width < MIN_W || height < MIN_H {
+        let factor = (MIN_W / width).max(MIN_H / height);
+        width *= factor;
+        height *= factor;
+    }
+    Some((width.clamp(MIN_W, max_w), height.clamp(MIN_H, max_h)))
+}
+
+/// Picture-in-picture window size for a video of `video` pixels.
+fn pip_size(video: (i64, i64), screen: Option<(f64, f64)>) -> (f32, f32) {
+    const PIP_WIDTH: f64 = 400.0;
+    const MIN_H: f64 = 220.0;
+    const DEFAULT_MAX_H: f64 = 720.0;
+
+    let (w, h) = if video.0 > 0 && video.1 > 0 {
+        (video.0 as f64, video.1 as f64)
+    } else {
+        (16.0, 9.0)
+    };
+    let max_h = screen
+        .filter(|(_, sh)| sh.is_finite() && *sh > 0.0)
+        .map(|(_, sh)| (sh * SCREEN_SHARE).clamp(MIN_H, DEFAULT_MAX_H))
+        .unwrap_or(DEFAULT_MAX_H);
+    let height = (PIP_WIDTH * h / w).clamp(MIN_H, max_h);
+    (PIP_WIDTH as f32, height as f32)
+}
+
 /// A rectangle on the desktop, in physical pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Rect {
@@ -6830,6 +6878,50 @@ mod tests {
         // Never below the window's least size.
         assert_eq!(fit_default(Some((320.0, 240.0))), (391.0, 220.0));
         assert_eq!(fit_default(Some((0.0, 0.0))), (1280.0, 720.0));
+    }
+
+    #[test]
+    fn fit_video_and_pip_sizes_are_finite_and_bounded() {
+        let screen = Some((1920.0, 1080.0));
+        let (w, h) = fit_video_size((1920, 1080), f64::INFINITY, false, screen)
+            .expect("fit-to-screen should produce a size");
+        assert!(w.is_finite() && h.is_finite(), "got ({w}, {h})");
+        assert!((w - 1920.0).abs() < 1e-6 && (h - 1080.0).abs() < 1e-6);
+
+        let (w, h) = fit_video_size((1920, 1080), f64::INFINITY, true, screen)
+            .expect("initial fit should produce a size");
+        assert!((w - 1632.0).abs() < 1e-6 && (h - 918.0).abs() < 1e-6);
+
+        assert_eq!(fit_video_size((1920, 1080), 0.0, false, screen), None);
+        assert_eq!(fit_video_size((1920, 1080), -1.0, false, screen), None);
+        assert_eq!(fit_video_size((1920, 1080), f64::NAN, false, screen), None);
+
+        let (w, h) = fit_video_size((1, 16384), 1.0, false, screen).unwrap();
+        assert!(w.is_finite() && h.is_finite());
+        assert!((360.0..=1920.0).contains(&w), "width out of bounds: {w}");
+        assert!((220.0..=1080.0).contains(&h), "height out of bounds: {h}");
+
+        let (w, h) = fit_video_size((16384, 1), 1.0, false, screen).unwrap();
+        assert!(w.is_finite() && h.is_finite());
+        assert!((360.0..=1920.0).contains(&w), "width out of bounds: {w}");
+        assert!((220.0..=1080.0).contains(&h), "height out of bounds: {h}");
+
+        let (pw, ph) = pip_size((1, 16384), screen);
+        assert!(pw.is_finite() && ph.is_finite());
+        assert!(
+            (220.0..=720.0).contains(&ph),
+            "pip height out of bounds: {ph}"
+        );
+
+        let (pw, ph) = pip_size((16384, 1), screen);
+        assert!(pw.is_finite() && ph.is_finite());
+        assert!(
+            (220.0..=720.0).contains(&ph),
+            "pip height out of bounds: {ph}"
+        );
+
+        let (pw, ph) = pip_size((1920, 1080), screen);
+        assert_eq!((pw, ph), (400.0, 225.0));
     }
 
     fn rect(x: i32, y: i32, width: u32, height: u32) -> Rect {
