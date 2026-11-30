@@ -3730,14 +3730,22 @@ impl PlayerController {
             }
             Command::Next => player.command(&["playlist-next"]),
             Command::Previous => player.command(&["playlist-prev"]),
-            Command::Seek(seconds) => {
+            Command::Seek(seconds) if seconds.is_finite() => {
                 player.command(&["seek", &format!("{seconds:.3}"), "relative"])
             }
-            Command::SetPosition(seconds) => {
+            Command::SetPosition(seconds) if seconds.is_finite() && seconds >= 0.0 => {
                 player.command(&["seek", &format!("{seconds:.3}"), "absolute+exact"])
             }
-            Command::SetVolume(volume) => player.set("volume", (volume * 100.0).round()),
-            Command::SetRate(rate) => player.set("speed", rate.clamp(0.03125, 32.0)),
+            Command::SetVolume(volume) if volume.is_finite() => {
+                player.set("volume", (volume.clamp(0.0, 10.0) * 100.0).round())
+            }
+            Command::SetRate(rate) if rate.is_finite() && rate > 0.0 => {
+                player.set("speed", rate.clamp(0.03125, 32.0))
+            }
+            Command::Seek(_)
+            | Command::SetPosition(_)
+            | Command::SetVolume(_)
+            | Command::SetRate(_) => {}
             Command::SetLoop(mode) => {
                 player.set(
                     "loop-file",

@@ -19,6 +19,7 @@ use windows::core::{HSTRING, Ref, factory};
 
 pub struct Smtc {
     controls: SystemMediaTransportControls,
+    tokens: SmtcTokens,
     duration: Cell<f64>,
     /// The latest position, and the status it was last given with: Windows
     /// reports the position it was last told, plus the time since while
@@ -26,6 +27,33 @@ pub struct Smtc {
     position: Cell<f64>,
     status: Cell<Option<Status>>,
     last_timeline: Cell<Option<Instant>>,
+}
+
+struct SmtcTokens {
+    button: i64,
+    position: i64,
+    rate: i64,
+    shuffle: i64,
+    repeat: i64,
+}
+
+impl Drop for Smtc {
+    fn drop(&mut self) {
+        let _ = self.controls.RemoveButtonPressed(self.tokens.button);
+        let _ = self
+            .controls
+            .RemovePlaybackPositionChangeRequested(self.tokens.position);
+        let _ = self
+            .controls
+            .RemovePlaybackRateChangeRequested(self.tokens.rate);
+        let _ = self
+            .controls
+            .RemoveShuffleEnabledChangeRequested(self.tokens.shuffle);
+        let _ = self
+            .controls
+            .RemoveAutoRepeatModeChangeRequested(self.tokens.repeat);
+        let _ = self.controls.SetIsEnabled(false);
+    }
 }
 
 /// SMTC times are in 100 ns units.
@@ -41,7 +69,7 @@ impl Smtc {
             return None;
         };
         let hwnd = HWND(handle.hwnd.get() as *mut core::ffi::c_void);
-        let result = (|| -> windows::core::Result<SystemMediaTransportControls> {
+        let result = (|| -> windows::core::Result<(SystemMediaTransportControls, SmtcTokens)> {
             let interop =
                 factory::<SystemMediaTransportControls, ISystemMediaTransportControlsInterop>()?;
             // SAFETY: `hwnd` is a live top-level window owned by this process.
@@ -54,7 +82,7 @@ impl Smtc {
             controls.SetIsRewindEnabled(true)?;
 
             let buttons = handler.clone();
-            controls.ButtonPressed(&TypedEventHandler::new(
+            let button_token = controls.ButtonPressed(&TypedEventHandler::new(
                 move |_, args: Ref<SystemMediaTransportControlsButtonPressedEventArgs>| {
                     if let Some(args) = args.as_ref() {
                         let command = match args.Button()? {
@@ -80,30 +108,34 @@ impl Smtc {
             ))?;
 
             let position = handler.clone();
-            controls.PlaybackPositionChangeRequested(&TypedEventHandler::new(
-                move |_, args: Ref<PlaybackPositionChangeRequestedEventArgs>| {
-                    if let Some(args) = args.as_ref() {
-                        let requested = args.RequestedPlaybackPosition()?;
-                        position(Command::SetPosition(
-                            requested.Duration as f64 / 10_000_000.0,
-                        ));
-                    }
-                    Ok(())
-                },
-            ))?;
+            let position_token =
+                controls.PlaybackPositionChangeRequested(&TypedEventHandler::new(
+                    move |_, args: Ref<PlaybackPositionChangeRequestedEventArgs>| {
+                        if let Some(args) = args.as_ref() {
+                            let requested = args.RequestedPlaybackPosition()?;
+                            position(Command::SetPosition(
+                                (requested.Duration as f64 / 10_000_000.0).max(0.0),
+                            ));
+                        }
+                        Ok(())
+                    },
+                ))?;
 
             let rate = handler.clone();
-            controls.PlaybackRateChangeRequested(&TypedEventHandler::new(
+            let rate_token = controls.PlaybackRateChangeRequested(&TypedEventHandler::new(
                 move |_, args: Ref<PlaybackRateChangeRequestedEventArgs>| {
                     if let Some(args) = args.as_ref() {
-                        rate(Command::SetRate(args.RequestedPlaybackRate()?));
+                        let requested = args.RequestedPlaybackRate()?;
+                        if requested.is_finite() {
+                            rate(Command::SetRate(requested));
+                        }
                     }
                     Ok(())
                 },
             ))?;
 
             let shuffle = handler.clone();
-            controls.ShuffleEnabledChangeRequested(&TypedEventHandler::new(
+            let shuffle_token = controls.ShuffleEnabledChangeRequested(&TypedEventHandler::new(
                 move |_, args: Ref<ShuffleEnabledChangeRequestedEventArgs>| {
                     if let Some(args) = args.as_ref() {
                         shuffle(Command::SetShuffle(args.RequestedShuffleEnabled()?));
@@ -113,7 +145,7 @@ impl Smtc {
             ))?;
 
             let repeat = handler;
-            controls.AutoRepeatModeChangeRequested(&TypedEventHandler::new(
+            let repeat_token = controls.AutoRepeatModeChangeRequested(&TypedEventHandler::new(
                 move |_, args: Ref<AutoRepeatModeChangeRequestedEventArgs>| {
                     if let Some(args) = args.as_ref() {
                         let mode = match args.RequestedAutoRepeatMode()? {
@@ -126,11 +158,21 @@ impl Smtc {
                     Ok(())
                 },
             ))?;
-            Ok(controls)
+            Ok((
+                controls,
+                SmtcTokens {
+                    button: button_token,
+                    position: position_token,
+                    rate: rate_token,
+                    shuffle: shuffle_token,
+                    repeat: repeat_token,
+                },
+            ))
         })();
         match result {
-            Ok(controls) => Some(Self {
+            Ok((controls, tokens)) => Some(Self {
                 controls,
+                tokens,
                 duration: Cell::new(0.0),
                 position: Cell::new(0.0),
                 status: Cell::new(None),

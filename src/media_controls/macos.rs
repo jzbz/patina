@@ -27,15 +27,16 @@ pub struct NowPlayingCenter {
     center: Retained<MPNowPlayingInfoCenter>,
     now: RefCell<NowPlaying>,
     position: std::cell::Cell<f64>,
-    /// The handler tokens; commands stay registered while they live.
-    _targets: Vec<Retained<AnyObject>>,
+    /// Registered `(command, token)` pairs, removed on Drop so disabling or
+    /// restarting media controls does not leave duplicate handlers behind.
+    targets: Vec<(Retained<MPRemoteCommand>, Retained<AnyObject>)>,
 }
 
 fn add(
     command: &MPRemoteCommand,
     handler: &Handler,
     make: impl Fn(NonNull<MPRemoteCommandEvent>) -> Option<Command> + 'static,
-) -> Retained<AnyObject> {
+) -> (Retained<MPRemoteCommand>, Retained<AnyObject>) {
     let handler = handler.clone();
     let block = RcBlock::new(move |event: NonNull<MPRemoteCommandEvent>| {
         if let Some(command) = make(event) {
@@ -44,10 +45,26 @@ fn add(
         MPRemoteCommandHandlerStatus::Success
     });
     // SAFETY: called on the main thread; the block lives as long as the
-    // returned target token, which the center keeps.
-    unsafe {
+    // returned target token, which is unregistered in Drop.
+    let token = unsafe {
         command.setEnabled(true);
         command.addTargetWithHandler(&block)
+    };
+    (objc2::Message::retain(command), token)
+}
+
+impl Drop for NowPlayingCenter {
+    fn drop(&mut self) {
+        // SAFETY: main-thread calls unregistering targets previously added in start().
+        unsafe {
+            for (command, token) in self.targets.drain(..) {
+                command.removeTarget(Some(&token));
+                command.setEnabled(false);
+            }
+            self.center.setNowPlayingInfo(None);
+            self.center
+                .setPlaybackState(MPNowPlayingPlaybackState::Stopped);
+        }
     }
 }
 
@@ -80,7 +97,9 @@ impl NowPlayingCenter {
                     &handler,
                     |event| {
                         let event = event.cast::<MPChangePlaybackPositionCommandEvent>();
-                        Some(Command::SetPosition(event.as_ref().positionTime()))
+                        let seconds = event.as_ref().positionTime();
+                        (seconds.is_finite() && seconds >= 0.0)
+                            .then_some(Command::SetPosition(seconds))
                     },
                 ),
             ];
@@ -88,7 +107,7 @@ impl NowPlayingCenter {
                 center: MPNowPlayingInfoCenter::defaultCenter(),
                 now: RefCell::new(NowPlaying::default()),
                 position: std::cell::Cell::new(0.0),
-                _targets: targets,
+                targets,
             })
         }
     }

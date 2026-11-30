@@ -345,6 +345,9 @@ impl Player {
 
     #[zbus(property)]
     fn set_rate(&mut self, value: f64) {
+        if !value.is_finite() {
+            return;
+        }
         // A rate of 0 means pause, per the spec.
         if value <= 0.0 {
             (self.handler)(Command::Pause);
@@ -406,6 +409,9 @@ impl Player {
 
     #[zbus(property)]
     fn set_volume(&mut self, value: f64) {
+        if !value.is_finite() {
+            return;
+        }
         (self.handler)(Command::SetVolume(value.clamp(0.0, 10.0)));
     }
 
@@ -468,5 +474,39 @@ mod tests {
             zbus::names::WellKnownName::try_from(name.as_str()).is_ok(),
             "{name} is not a valid bus name"
         );
+    }
+
+    #[test]
+    fn set_rate_and_set_volume_ignore_non_finite_floats() {
+        use super::{Command, Player, Shared};
+        use std::sync::{Arc, Mutex};
+
+        let received: Arc<Mutex<Vec<Command>>> = Arc::new(Mutex::new(Vec::new()));
+        let seen = received.clone();
+        let mut player = Player {
+            handler: Arc::new(move |command| {
+                seen.lock().unwrap().push(command);
+            }),
+            shared: Arc::new(Mutex::new(Shared::default())),
+        };
+
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            player.set_rate(bad);
+            player.set_volume(bad);
+        }
+        assert!(
+            received.lock().unwrap().is_empty(),
+            "non-finite rate/volume must be ignored, got {:?}",
+            received.lock().unwrap()
+        );
+
+        player.set_rate(0.0);
+        player.set_rate(1.5);
+        player.set_volume(0.75);
+        let commands = received.lock().unwrap();
+        assert_eq!(commands.len(), 3);
+        assert!(matches!(commands[0], Command::Pause));
+        assert!(matches!(commands[1], Command::SetRate(r) if (r - 1.5).abs() < 1e-9));
+        assert!(matches!(commands[2], Command::SetVolume(v) if (v - 0.75).abs() < 1e-9));
     }
 }
