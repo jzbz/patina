@@ -25,6 +25,8 @@ const MAX_REDIRECTS: usize = 5;
 /// A page of items with every field can run to megabytes.
 const JSON_LIMIT: u64 = 64 * 1024 * 1024;
 const BYTES_LIMIT: u64 = 32 * 1024 * 1024;
+/// Error responses only supply a short diagnostic message.
+const ERROR_LIMIT: u64 = 64 * 1024;
 /// How long a download may wait for its next bytes before it gives up. A
 /// download has no limit on the whole, which a film over a slow line
 /// would pass, so this is what ends one from a server that has stopped
@@ -177,9 +179,14 @@ fn message(body: &[u8]) -> String {
     if text.starts_with('<') {
         return String::new();
     }
-    let text = match serde_json::from_str::<serde_json::Value>(text) {
-        Ok(serde_json::Value::String(message)) => message,
-        Ok(serde_json::Value::Object(problem)) => ["detail", "title", "Message", "message"]
+    let parsed = if body.len() <= ERROR_LIMIT as usize {
+        serde_json::from_str::<serde_json::Value>(text).ok()
+    } else {
+        None
+    };
+    let text = match parsed {
+        Some(serde_json::Value::String(message)) => message,
+        Some(serde_json::Value::Object(problem)) => ["detail", "title", "Message", "message"]
             .iter()
             .find_map(|key| problem.get(*key).and_then(|value| value.as_str()))
             .unwrap_or_default()
@@ -640,12 +647,26 @@ impl Client {
     ) -> Result<Reply, Error> {
         let (mut response, url) = self.exchange(method, url, body, follow, json, false)?;
         let status = response.status().as_u16();
-        let body = response
-            .body_mut()
-            .with_config()
-            .limit(if json { JSON_LIMIT } else { BYTES_LIMIT })
-            .read_to_vec()
-            .map_err(network)?;
+        let body = match status {
+            200..=299 => response
+                .body_mut()
+                .with_config()
+                .limit(if json { JSON_LIMIT } else { BYTES_LIMIT })
+                .read_to_vec()
+                .map_err(network)?,
+            // Reply::check ignores the body for these statuses.
+            401 | 403 | 404 => Vec::new(),
+            _ => {
+                use std::io::Read;
+                let mut body = Vec::new();
+                let _ = response
+                    .body_mut()
+                    .as_reader()
+                    .take(ERROR_LIMIT)
+                    .read_to_end(&mut body);
+                body
+            }
+        };
         Ok(Reply { status, body, url })
     }
 
@@ -2420,5 +2441,42 @@ mod tests {
         let logout = requests.recv().unwrap();
         assert!(logout.starts_with("POST /Sessions/Logout "));
         assert_eq!(header(&logout, "content-length"), Some("0"));
+    }
+
+    #[test]
+    fn error_responses_cap_body_reads_and_json_parsing() {
+        let large_json = format!(r#"{{"pad":"{}","detail":"deep"}}"#, "x".repeat(128 * 1024));
+        let large_401 = "y".repeat(128 * 1024);
+        let (address, _requests) = serve(|_| vec![reply(500, &large_json), reply(401, &large_401)]);
+        let client = client(&address);
+
+        let url = client.url("/System/Info/Public", &[]);
+        let reply_500 = client
+            .send("GET", url.clone(), None, Follow::SameServer, true)
+            .unwrap();
+        assert_eq!(reply_500.status, 500);
+        assert!(
+            reply_500.body.len() <= 64 * 1024,
+            "error body should be capped at 64 KiB, got {} bytes",
+            reply_500.body.len()
+        );
+
+        let reply_401 = client
+            .send("GET", url, None, Follow::SameServer, true)
+            .unwrap();
+        assert_eq!(reply_401.status, 401);
+        assert!(
+            reply_401.body.is_empty(),
+            "401 error body should not be read, got {} bytes",
+            reply_401.body.len()
+        );
+
+        // message() itself should also refuse to parse >64 KiB JSON DOMs.
+        let extracted = message(large_json.as_bytes());
+        assert_ne!(
+            extracted, "deep",
+            "message() must not parse >64 KiB JSON DOMs"
+        );
+        assert_eq!(message(br#"{"detail":"disk full"}"#), "disk full");
     }
 }
