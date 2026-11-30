@@ -1625,18 +1625,7 @@ fn watch(id: u64, child: Arc<Mutex<Child>>) {
     let errors = stderr.and_then(|stderr| {
         std::thread::Builder::new()
             .name("download errors".into())
-            .spawn(move || {
-                let mut last = String::new();
-                for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                    let line = line.trim();
-                    if let Some(error) = line.strip_prefix("ERROR:") {
-                        last = error.trim().to_owned();
-                    } else if last.is_empty() && !line.is_empty() && !line.starts_with("WARNING:") {
-                        last = line.to_owned();
-                    }
-                }
-                last
-            })
+            .spawn(move || read_stderr_error(stderr))
             .ok()
     });
     let spawned = std::thread::Builder::new()
@@ -1658,7 +1647,20 @@ fn watch(id: u64, child: Arc<Mutex<Child>>) {
                     send(Report::Line(line));
                 }
             }
-            let status = child.lock().ok().and_then(|mut child| child.wait().ok());
+            // Poll with a brief lock instead of holding `child.lock()` across
+            // blocking `wait()`, so `stop_ytdl()` on the UI thread can still
+            // signal the child if it closes stdout before exiting.
+            let status = loop {
+                let waited = match child.lock() {
+                    Ok(mut child) => child.try_wait().ok(),
+                    Err(_) => break None,
+                };
+                match waited {
+                    Some(Some(status)) => break Some(status),
+                    Some(None) => std::thread::sleep(Duration::from_millis(20)),
+                    None => break None,
+                }
+            };
             let error = errors
                 .and_then(|errors| errors.join().ok())
                 .unwrap_or_default();
@@ -1672,6 +1674,20 @@ fn watch(id: u64, child: Arc<Mutex<Child>>) {
     if let Err(error) = spawned {
         log::warn!("could not follow a download: {error}");
     }
+}
+
+fn read_stderr_error(stderr: impl std::io::Read) -> String {
+    let mut last = String::new();
+    for line in BufReader::new(stderr).split(b'\n').map_while(Result::ok) {
+        let line = String::from_utf8_lossy(&line);
+        let line = line.trim();
+        if let Some(error) = line.strip_prefix("ERROR:") {
+            last = error.trim().to_owned();
+        } else if last.is_empty() && !line.is_empty() && !line.starts_with("WARNING:") {
+            last = line.to_owned();
+        }
+    }
+    last
 }
 
 #[cfg(test)]
@@ -2607,5 +2623,35 @@ mod tests {
         assert!(writing.stop());
         let mut queued = jellyfin_task(None);
         assert!(queued.stop());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stop_ytdl_does_not_deadlock_when_child_closes_stdout_early() {
+        let mut command = Command::new("sh");
+        command
+            .args(["-c", "exec 1>&-; sleep 2"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        crate::platform::in_own_group(&mut command);
+        let child = Arc::new(Mutex::new(command.spawn().unwrap()));
+        watch(999, Arc::clone(&child));
+        // Give `watch` time to observe stdout EOF and enter the wait path.
+        std::thread::sleep(Duration::from_millis(150));
+
+        let started = Instant::now();
+        stop_ytdl(&child);
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < Duration::from_millis(500),
+            "stop_ytdl blocked for {elapsed:?} waiting on watch() child lock"
+        );
+    }
+
+    #[test]
+    fn stderr_reader_survives_non_utf8_bytes() {
+        let bytes: &[u8] = b"\xffinvalid utf-8 from ffmpeg\nERROR: boom\n";
+        assert_eq!(read_stderr_error(bytes), "boom");
     }
 }
