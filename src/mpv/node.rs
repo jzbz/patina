@@ -89,12 +89,16 @@ impl Node {
                 ffi::MPV_FORMAT_INT64 => Node::Int(node.u.int64),
                 ffi::MPV_FORMAT_DOUBLE => Node::Double(node.u.double_),
                 ffi::MPV_FORMAT_NODE_ARRAY => {
-                    let list = &*node.u.list;
+                    let Some(list) = node.u.list.as_ref() else {
+                        return Node::Array(Vec::new());
+                    };
                     let values = slice(list.values, list.num);
                     Node::Array(values.iter().map(|value| Node::from_raw(value)).collect())
                 }
                 ffi::MPV_FORMAT_NODE_MAP => {
-                    let list = &*node.u.list;
+                    let Some(list) = node.u.list.as_ref() else {
+                        return Node::Map(Vec::new());
+                    };
                     let values = slice(list.values, list.num);
                     let keys = slice(list.keys, list.num);
                     Node::Map(
@@ -105,8 +109,10 @@ impl Node {
                     )
                 }
                 ffi::MPV_FORMAT_BYTE_ARRAY => {
-                    let bytes = &*node.u.ba;
-                    Node::Bytes(slice(bytes.data.cast::<u8>(), bytes.size as i32).to_vec())
+                    let Some(bytes) = node.u.ba.as_ref() else {
+                        return Node::Bytes(Vec::new());
+                    };
+                    Node::Bytes(byte_slice(bytes.data.cast::<u8>(), bytes.size).to_vec())
                 }
                 _ => Node::None,
             }
@@ -122,6 +128,17 @@ unsafe fn slice<'a, T>(ptr: *const T, len: i32) -> &'a [T] {
     } else {
         // SAFETY: checked non-null; the caller guarantees `len` elements.
         unsafe { std::slice::from_raw_parts(ptr, len as usize) }
+    }
+}
+
+/// # Safety
+/// `ptr` must be null or point to `len` initialized bytes.
+unsafe fn byte_slice<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
+    if ptr.is_null() || len == 0 {
+        &[]
+    } else {
+        // SAFETY: checked non-null and non-empty; the caller guarantees `len` bytes.
+        unsafe { std::slice::from_raw_parts(ptr, len) }
     }
 }
 
@@ -166,5 +183,33 @@ mod tests {
         assert!(node.bool_or("selected", false));
         assert!(Node::Int(1).get("x").is_none());
         assert!(Node::None.as_array().is_empty());
+    }
+
+    #[test]
+    fn from_raw_handles_null_pointers_safely() {
+        let null_array = ffi::mpv_node {
+            u: ffi::mpv_node_u {
+                list: std::ptr::null_mut(),
+            },
+            format: ffi::MPV_FORMAT_NODE_ARRAY,
+        };
+        let null_map = ffi::mpv_node {
+            u: ffi::mpv_node_u {
+                list: std::ptr::null_mut(),
+            },
+            format: ffi::MPV_FORMAT_NODE_MAP,
+        };
+        let null_bytes = ffi::mpv_node {
+            u: ffi::mpv_node_u {
+                ba: std::ptr::null_mut(),
+            },
+            format: ffi::MPV_FORMAT_BYTE_ARRAY,
+        };
+        // SAFETY: testing null pointer handling on tagged mpv_node structs.
+        unsafe {
+            assert_eq!(Node::from_raw(&null_array), Node::Array(Vec::new()));
+            assert_eq!(Node::from_raw(&null_map), Node::Map(Vec::new()));
+            assert_eq!(Node::from_raw(&null_bytes), Node::Bytes(Vec::new()));
+        }
     }
 }

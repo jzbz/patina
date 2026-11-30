@@ -664,7 +664,7 @@ impl Event {
                 ffi::MPV_EVENT_NONE => return None,
                 ffi::MPV_EVENT_SHUTDOWN => Event::Shutdown,
                 ffi::MPV_EVENT_LOG_MESSAGE => {
-                    let message = &*event.data.cast::<ffi::mpv_event_log_message>();
+                    let message = event.data.cast::<ffi::mpv_event_log_message>().as_ref()?;
                     Event::Log(LogMessage {
                         prefix: node::string_from_ptr(message.prefix),
                         level: node::string_from_ptr(message.level),
@@ -672,32 +672,43 @@ impl Event {
                     })
                 }
                 ffi::MPV_EVENT_GET_PROPERTY_REPLY => {
-                    let property = &*event.data.cast::<ffi::mpv_event_property>();
-                    let name = node::string_from_ptr(property.name);
-                    Event::GetPropertyReply {
-                        userdata: event.reply_userdata,
-                        result: status(&name).map(|()| (name.clone(), property_value(property))),
+                    if let Some(property) = event.data.cast::<ffi::mpv_event_property>().as_ref() {
+                        let name = node::string_from_ptr(property.name);
+                        Event::GetPropertyReply {
+                            userdata: event.reply_userdata,
+                            result: status(&name)
+                                .map(|()| (name.clone(), property_value(property))),
+                        }
+                    } else {
+                        Event::GetPropertyReply {
+                            userdata: event.reply_userdata,
+                            result: status("property")
+                                .and_then(|()| Err(Error::new(-1, "missing property reply data"))),
+                        }
                     }
                 }
                 ffi::MPV_EVENT_SET_PROPERTY_REPLY => Event::SetPropertyReply {
                     userdata: event.reply_userdata,
                     result: status("setting property"),
                 },
-                ffi::MPV_EVENT_COMMAND_REPLY => {
-                    let command = &*event.data.cast::<ffi::mpv_event_command>();
-                    Event::CommandReply {
-                        userdata: event.reply_userdata,
-                        result: status("command").map(|()| Node::from_raw(&command.result)),
-                    }
-                }
+                ffi::MPV_EVENT_COMMAND_REPLY => Event::CommandReply {
+                    userdata: event.reply_userdata,
+                    result: status("command").map(|()| {
+                        event
+                            .data
+                            .cast::<ffi::mpv_event_command>()
+                            .as_ref()
+                            .map_or(Node::None, |command| Node::from_raw(&command.result))
+                    }),
+                },
                 ffi::MPV_EVENT_START_FILE => {
-                    let start = &*event.data.cast::<ffi::mpv_event_start_file>();
+                    let start = event.data.cast::<ffi::mpv_event_start_file>().as_ref()?;
                     Event::StartFile {
                         playlist_entry_id: start.playlist_entry_id,
                     }
                 }
                 ffi::MPV_EVENT_END_FILE => {
-                    let end = &*event.data.cast::<ffi::mpv_event_end_file>();
+                    let end = event.data.cast::<ffi::mpv_event_end_file>().as_ref()?;
                     let reason = match end.reason {
                         ffi::MPV_END_FILE_REASON_EOF => EndFileReason::Eof,
                         ffi::MPV_END_FILE_REASON_STOP => EndFileReason::Stop,
@@ -715,7 +726,10 @@ impl Event {
                 }
                 ffi::MPV_EVENT_FILE_LOADED => Event::FileLoaded,
                 ffi::MPV_EVENT_CLIENT_MESSAGE => {
-                    let message = &*event.data.cast::<ffi::mpv_event_client_message>();
+                    let message = event
+                        .data
+                        .cast::<ffi::mpv_event_client_message>()
+                        .as_ref()?;
                     let args = if message.args.is_null() {
                         Vec::new()
                     } else {
@@ -731,7 +745,7 @@ impl Event {
                 ffi::MPV_EVENT_SEEK => Event::Seek,
                 ffi::MPV_EVENT_PLAYBACK_RESTART => Event::PlaybackRestart,
                 ffi::MPV_EVENT_PROPERTY_CHANGE => {
-                    let property = &*event.data.cast::<ffi::mpv_event_property>();
+                    let property = event.data.cast::<ffi::mpv_event_property>().as_ref()?;
                     Event::PropertyChange {
                         userdata: event.reply_userdata,
                         name: node::string_from_ptr(property.name),
@@ -740,7 +754,7 @@ impl Event {
                 }
                 ffi::MPV_EVENT_QUEUE_OVERFLOW => Event::QueueOverflow,
                 ffi::MPV_EVENT_HOOK => {
-                    let hook = &*event.data.cast::<ffi::mpv_event_hook>();
+                    let hook = event.data.cast::<ffi::mpv_event_hook>().as_ref()?;
                     Event::Hook {
                         userdata: event.reply_userdata,
                         name: node::string_from_ptr(hook.name),
@@ -836,6 +850,34 @@ mod tests {
         assert_eq!(error.code, -8);
         assert!(error.to_string().contains("no-such-property"));
         assert!(mpv.command(&["definitely-not-a-command"]).is_err());
+    }
+
+    #[test]
+    fn event_from_raw_handles_null_data_pointers() {
+        let failed_reply = ffi::mpv_event {
+            event_id: ffi::MPV_EVENT_COMMAND_REPLY,
+            error: -4,
+            reply_userdata: 42,
+            data: std::ptr::null_mut(),
+        };
+        // SAFETY: testing null data pointer handling on a failed command reply.
+        let event = unsafe { Event::from_raw(&failed_reply) };
+        assert!(matches!(
+            event,
+            Some(Event::CommandReply {
+                userdata: 42,
+                result: Err(Error { code: -4, .. })
+            })
+        ));
+
+        let null_log = ffi::mpv_event {
+            event_id: ffi::MPV_EVENT_LOG_MESSAGE,
+            error: 0,
+            reply_userdata: 0,
+            data: std::ptr::null_mut(),
+        };
+        // SAFETY: testing null data pointer handling on log event.
+        assert_eq!(unsafe { Event::from_raw(&null_log) }, None);
     }
 
     #[test]
