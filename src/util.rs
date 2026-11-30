@@ -81,12 +81,12 @@ pub fn parse_time(text: &str) -> Option<TimeSpec> {
     }
     for (index, part) in parts.iter().enumerate() {
         let value: f64 = part.trim().parse().ok()?;
-        if value < 0.0 || (index > 0 && value >= 60.0) {
+        if !value.is_finite() || value < 0.0 || (index > 0 && value >= 60.0) {
             return None;
         }
         total = total * 60.0 + value;
     }
-    Some(TimeSpec::Seconds(total))
+    total.is_finite().then_some(TimeSpec::Seconds(total))
 }
 
 /// The directory of a local path, for list subtitles.
@@ -162,5 +162,17 @@ mod tests {
         assert_eq!(seconds("abc"), None);
         assert!(matches!(parse_time("50%"), Some(TimeSpec::Percent(50.0))));
         assert!(parse_time("150%").is_none());
+    }
+
+    #[test]
+    fn parse_time_rejects_non_finite_values() {
+        for bad in [
+            "NaN", "inf", "-inf", "+inf", "1:NaN", "1:inf", "NaN%", "inf%",
+        ] {
+            assert!(
+                parse_time(bad).is_none(),
+                "parse_time({bad:?}) must return None"
+            );
+        }
     }
 }
