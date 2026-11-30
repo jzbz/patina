@@ -888,6 +888,9 @@ impl PlayerController {
                 let Some(controller) = weak.upgrade() else {
                     break;
                 };
+                if !controller.is_running() {
+                    break;
+                }
                 controller.handle_events(batch);
             }
         });
@@ -1373,22 +1376,21 @@ impl PlayerController {
 
     /// Copies changed state into the interface.
     fn sync(&self, changed: &HashSet<Prop>) {
-        let state = self.state.borrow();
-        let playback = self.window.global::<Playback>();
-        let media = self.window.global::<Media>();
         let any = |props: &[Prop]| props.iter().any(|prop| changed.contains(prop));
 
         // Music mode ends with what played, and back comes the welcome
-        // screen; the next file decides afresh.
-        if any(&[Prop::Idle]) && state.idle {
+        // screen; the next file decides afresh. Run window-resizing actions
+        // outside the `self.state` borrow so synchronous resize events on
+        // Windows/macOS cannot re-enter and borrow `self.state` mutably.
+        let idle = self.state.borrow().idle;
+        if any(&[Prop::Idle]) && idle {
             self.music_override.set(false);
             self.clear_lyrics(false);
             self.leave_music_mode(false);
             self.restore_idle_size();
             // What played may have moved on the server's progress, which
             // the library shows again now; after a Jellyfin item, once the
-            // server has taken the report of its end. Deferred: it reads
-            // the state borrowed here.
+            // server has taken the report of its end.
             if let Some(library) = self.library() {
                 let stopping = self.jellyfin_stopping.get();
                 Timer::single_shot(Duration::ZERO, move || library.shown_again(stopping));
@@ -1399,9 +1401,13 @@ impl PlayerController {
             self.from_section.set(false);
             self.section_list.borrow_mut().clear();
         }
-        if any(&[Prop::TrackList, Prop::Idle]) && !state.idle {
-            self.auto_music_mode(&state);
+        if any(&[Prop::TrackList, Prop::Idle]) && !idle {
+            self.auto_music_mode();
         }
+
+        let state = self.state.borrow();
+        let playback = self.window.global::<Playback>();
+        let media = self.window.global::<Media>();
         if any(&[Prop::Idle]) {
             playback.set_has_media(!state.idle);
             if state.idle {
@@ -1728,36 +1734,42 @@ impl PlayerController {
             app.publish_now_playing(self.now_playing(&state));
         }
 
+        let fullscreen = state.fullscreen;
+        let ontop = state.ontop;
+        let has_video = state.video.is_some();
+        let window_scale = state.window_scale;
+        // Drop the borrow before changing window state (fullscreen, sizing),
+        // which may synchronously dispatch WindowEvent::Resized.
+        drop(state);
+
         // mpv window properties, driven by key bindings such as "cycle fullscreen".
-        if any(&[Prop::Fullscreen]) && self.window.window().is_fullscreen() != state.fullscreen {
-            if self.in_music_mode() && state.fullscreen {
+        if any(&[Prop::Fullscreen]) && self.window.window().is_fullscreen() != fullscreen {
+            if self.in_music_mode() && fullscreen {
                 // Music mode has no full screen, as IINA's mini player has none.
                 self.player().set("fullscreen", false);
             } else {
-                self.window.window().set_fullscreen(state.fullscreen);
+                self.window.window().set_fullscreen(fullscreen);
             }
         }
-        if any(&[Prop::Ontop]) && self.window.get_float_on_top() != state.ontop {
-            self.window.set_float_on_top(state.ontop);
+        if any(&[Prop::Ontop]) && self.window.get_float_on_top() != ontop {
+            self.window.set_float_on_top(ontop);
         }
         // Music mode sizes the window to the cover rather than fitting it,
         // and has no picture-in-picture or full screen to start in.
         if any(&[Prop::VideoParams]) && self.in_music_mode() {
             // Leaving music mode sizes the window itself.
-            if state.video.is_some() {
+            if has_video {
                 self.fit_pending.set(false);
             }
-            drop(state);
             if self.pip_pending.get() == PipPending::Opening {
                 self.pip_pending.set(PipPending::No);
             }
             self.osd_for_changes(changed);
             return;
         }
-        if any(&[Prop::VideoParams]) && self.fit_pending.get() && state.video.is_some() {
+        if any(&[Prop::VideoParams]) && self.fit_pending.get() && has_video {
             self.fit_pending.set(false);
             let first = !self.has_fitted.replace(true);
-            drop(state);
             let prefs = self.app().prefs();
             let scale = match prefs.window_size.as_str() {
                 "fit" => f64::INFINITY,
@@ -1778,11 +1790,7 @@ impl PlayerController {
         }
         // Without a fit to wait for (the window size preference is Never,
         // or the window has fitted once already).
-        if any(&[Prop::VideoParams])
-            && state.video.is_some()
-            && self.pip_pending.get() == PipPending::Opening
-        {
-            drop(state);
+        if any(&[Prop::VideoParams]) && has_video && self.pip_pending.get() == PipPending::Opening {
             self.pip_pending.set(PipPending::No);
             if !self.window.get_pip() {
                 self.toggle_pip();
@@ -1791,13 +1799,10 @@ impl PlayerController {
             return;
         }
         if any(&[Prop::WindowScale]) && self.user_acted() {
-            let scale = state.window_scale;
-            drop(state);
-            self.fit_to_video(scale, false);
+            self.fit_to_video(window_scale, false);
             self.osd_for_changes(changed);
             return;
         }
-        drop(state);
         self.osd_for_changes(changed);
     }
 
@@ -2318,6 +2323,9 @@ impl PlayerController {
     }
 
     fn open_dropped(&self, mut paths: Vec<String>) {
+        if !self.is_running() {
+            return;
+        }
         paths.sort_by(|a, b| natural_cmp(a, b));
         let (subtitles, media): (Vec<_>, Vec<_>) =
             paths.into_iter().partition(|path| is_subtitle(path));
@@ -2344,6 +2352,9 @@ impl PlayerController {
     // ---- Input ----------------------------------------------------------
 
     fn handle_key(&self, text: &str, shift: bool, ctrl: bool, alt: bool, meta: bool) -> bool {
+        if !self.is_running() {
+            return false;
+        }
         let Some(combo) = KeyCombo::from_event(text, shift, ctrl, alt, meta) else {
             return false;
         };
@@ -2360,6 +2371,9 @@ impl PlayerController {
         match binding {
             Binding::Mpv(commands) => {
                 for command in commands {
+                    if !self.is_running() {
+                        break;
+                    }
                     self.run_mpv(&command);
                 }
             }
@@ -2427,6 +2441,9 @@ impl PlayerController {
 
     /// Runs an mpv command, handling the ones that concern the window.
     fn run_mpv(&self, args: &[String]) {
+        if !self.is_running() {
+            return;
+        }
         let Some(name) = args.iter().find(|arg| !is_command_prefix(arg)) else {
             return;
         };
@@ -2503,6 +2520,9 @@ impl PlayerController {
 
     /// Runs a Patina action (from the interface, menus or key bindings).
     pub fn run_action(&self, action: &str) {
+        if !self.is_running() {
+            return;
+        }
         let (name, argument) = action.split_once(' ').unwrap_or((action, ""));
         let argument = argument.trim();
         let app = self.app();
@@ -2960,6 +2980,9 @@ impl PlayerController {
     }
 
     fn reapply_audio_filters(&self) {
+        if !self.is_running() {
+            return;
+        }
         let filter = eq_filter(&self.eq_gains.borrow());
         let has_eq = self
             .state
@@ -3324,18 +3347,22 @@ impl PlayerController {
 
     /// The automatic switch, by what the file turned out to be: in for
     /// music, out for video and streams, as IINA's.
-    fn auto_music_mode(&self, state: &PlaybackState) {
+    fn auto_music_mode(&self) {
         if self.music_override.get() || !self.app().prefs().auto_switch_to_music_mode {
             return;
         }
-        // Picture-in-picture asked for a file with no picture at all.
-        if self.pip_pending.get() != PipPending::No
-            && !state.tracks.is_empty()
-            && state.tracks(TrackKind::Video).next().is_none()
-        {
-            self.pip_pending.set(PipPending::No);
-        }
-        match self.audio_status(state) {
+        let status = {
+            let state = self.state.borrow();
+            // Picture-in-picture asked for a file with no picture at all.
+            if self.pip_pending.get() != PipPending::No
+                && !state.tracks.is_empty()
+                && state.tracks(TrackKind::Video).next().is_none()
+            {
+                self.pip_pending.set(PipPending::No);
+            }
+            self.audio_status(&state)
+        };
+        match status {
             // Never out of full screen or picture-in-picture.
             AudioStatus::Audio
                 if !self.in_music_mode()
@@ -5803,7 +5830,9 @@ impl PlayerController {
             let current = this.online_request.get() == request;
             match result {
                 // For the file it was found for, if that still plays.
-                Ok((saved, name, remaining)) if this.state.borrow().path == path => {
+                Ok((saved, name, remaining))
+                    if this.is_running() && this.state.borrow().path == path =>
+                {
                     let saved = saved.to_string_lossy().into_owned();
                     let language = found.language.clone();
                     this.player()
@@ -6049,6 +6078,13 @@ impl PlayerController {
         if self.closed.replace(true) {
             return;
         }
+        self.osd_timer.stop();
+        self.error_timer.stop();
+        self.eq_timer.stop();
+        self.drop_timer.stop();
+        self.music_snap_timer.stop();
+        self.osd_fallback_timer.stop();
+        self.jellyfin_timer.stop();
         self.end_sitting();
         {
             let state = self.state.borrow();
@@ -6922,6 +6958,147 @@ mod tests {
 
         let (pw, ph) = pip_size((1920, 1080), screen);
         assert_eq!((pw, ph), (400.0, 225.0));
+    }
+
+    #[test]
+    fn post_close_commands_and_timers_do_not_panic() {
+        i_slint_backend_testing::init_no_event_loop();
+        let root = std::env::temp_dir().join(format!(
+            "patina-post-close-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let paths = crate::settings::Paths {
+            config: root.join("config"),
+            data: root.join("data"),
+        };
+        let app = App::new(paths.clone(), false, Vec::new());
+        let options = crate::player::CoreOptions {
+            watch_later_dir: paths.watch_later_dir(),
+            options: vec![("ao".to_owned(), "null".to_owned())],
+            ..Default::default()
+        };
+        let (player, _events) = match Player::start(&options) {
+            Ok(started) => started,
+            Err(error) => {
+                let _ = std::fs::remove_dir_all(&root);
+                crate::mpv::testing::skip("PATINA_TEST_REQUIRE_MPV", &error);
+                return;
+            }
+        };
+        let window = PlayerWindow::new().unwrap();
+        let mpv = player.mpv().clone();
+        let controller = Rc::new_cyclic(|this| PlayerController {
+            this: this.clone(),
+            osd_fallback: Cell::new(None),
+            osd_fallback_timer: Timer::default(),
+            wanted_size: Cell::new(None),
+            resizes: Cell::new(0),
+            screen_fit_tries: Cell::new(SCREEN_FIT_TRIES),
+            thumbnails: RefCell::new(Vec::new()),
+            thumbnail_job: RefCell::new(None),
+            thumbnail_path: RefCell::new(String::new()),
+            playlist_model: Rc::new(VecModel::default()),
+            software_video: RefCell::new(None),
+            online: RefCell::new(None),
+            qualities: RefCell::new(HashMap::new()),
+            resume_at: RefCell::new(None),
+            quality_message: RefCell::new(None),
+            online_found: RefCell::new(Vec::new()),
+            online_request: Cell::new(0),
+            #[cfg(target_os = "macos")]
+            titlebar_styled: Cell::new(false),
+            #[cfg(all(unix, not(target_os = "macos")))]
+            window_system_known: Cell::new(false),
+            playlist_selection: RefCell::new(Default::default()),
+            series_prefixes: RefCell::new(Vec::new()),
+            library: RefCell::new(None),
+            from_section: Cell::new(false),
+            section_list: RefCell::new(Vec::new()),
+            sitting: RefCell::new(None),
+            hook_failure: RefCell::new(None),
+            youtube: RefCell::new(None),
+            opens: Cell::new(0),
+            jellyfin: RefCell::new(None),
+            jellyfin_resolved: playback::Resolved::default(),
+            jellyfin_versions: RefCell::new(HashMap::new()),
+            jellyfin_quality: Cell::new(None),
+            jellyfin_reload: RefCell::new(None),
+            jellyfin_kept_segments: RefCell::new(None),
+            jellyfin_pacer: RefCell::new(playback::Pacer::default()),
+            jellyfin_timer: Timer::default(),
+            jellyfin_position: Cell::new(0.0),
+            jellyfin_tracks: Cell::new(false),
+            jellyfin_seeked: Cell::new(false),
+            jellyfin_start_pending: Cell::new(false),
+            position_known: Cell::new(false),
+            last_position: Cell::new(LastPosition::default()),
+            jellyfin_at_end: Cell::new(false),
+            jellyfin_stopping: Cell::new(false),
+            jellyfin_segments: RefCell::new(Segments::default()),
+            jellyfin_offer: Cell::new(None),
+            jellyfin_tiles: RefCell::new(None),
+            jellyfin_lyrics: RefCell::new(None),
+            lyric_line: Cell::new(None),
+            preview_time: Cell::new(0.0),
+            idle_size: Cell::new(IdleSize::Kept),
+            maximizing: Cell::new(false),
+            focus_serial: Cell::new(0),
+            app: Rc::downgrade(&app),
+            window,
+            player: RefCell::new(Some(player)),
+            mpv,
+            state: RefCell::new(PlaybackState::default()),
+            ready: Cell::new(false),
+            pending_open: RefCell::new(Vec::new()),
+            pending_raise: RefCell::new(None),
+            pip_pending: Cell::new(PipPending::No),
+            load_asked: Cell::new(false),
+            own_options: Cell::new(false),
+            lists_audio_devices: false,
+            closed: Cell::new(false),
+            osd_timer: Timer::default(),
+            error_timer: Timer::default(),
+            last_user_action: Cell::new(None),
+            loading: Cell::new(false),
+            fit_pending: Cell::new(false),
+            has_fitted: Cell::new(false),
+            crop_index: Cell::new(0),
+            track: Cell::new(0),
+            eq_gains: RefCell::new([0.0; 10]),
+            eq_timer: Timer::default(),
+            drops: RefCell::new(Vec::new()),
+            drop_timer: Timer::default(),
+            wheel: Cell::new((0.0, 0.0)),
+            pip_restore: Cell::new(None),
+            music_restore: RefCell::new(None),
+            music_override: Cell::new(false),
+            music_drawer: Cell::new(MUSIC_DRAWER),
+            music_snap_timer: Timer::default(),
+        });
+
+        controller
+            .eq_timer
+            .start(TimerMode::SingleShot, Duration::from_secs(10), || {});
+        controller
+            .osd_timer
+            .start(TimerMode::SingleShot, Duration::from_secs(10), || {});
+
+        // Chained binding like `quit; cycle pause`: quit closes the player,
+        // and the trailing command must not panic on `self.player()`.
+        controller.run_mpv(&["quit".to_owned()]);
+        controller.run_mpv(&["cycle".to_owned(), "pause".to_owned()]);
+        controller.reapply_audio_filters();
+        controller.open_dropped(vec!["sub.srt".to_owned()]);
+        assert!(!controller.eq_timer.running());
+        assert!(!controller.drop_timer.running());
+        assert!(!controller.osd_timer.running());
+        assert!(!controller.jellyfin_timer.running());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     fn rect(x: i32, y: i32, width: u32, height: u32) -> Rect {
