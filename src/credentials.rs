@@ -4,7 +4,7 @@
 //! the store may ask to be unlocked, so they belong on a thread other than
 //! the interface's.
 
-use std::sync::OnceLock;
+use std::sync::Mutex;
 
 /// What the store is called where Patina mentions it.
 pub const STORE_NAME: &str = if cfg!(target_os = "macos") {
@@ -15,26 +15,45 @@ pub const STORE_NAME: &str = if cfg!(target_os = "macos") {
     "your keyring"
 };
 
-/// Makes the platform's store the one entries go to, the first time.
+/// One-time initializer that retries after transient failures instead of
+/// caching the first error forever.
+struct StoreInit(Mutex<bool>);
+
+impl StoreInit {
+    const fn new() -> Self {
+        Self(Mutex::new(false))
+    }
+
+    fn ensure(&self, init: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+        let mut ready = self.0.lock().unwrap_or_else(|error| error.into_inner());
+        if *ready {
+            return Ok(());
+        }
+        init()?;
+        *ready = true;
+        Ok(())
+    }
+}
+
+/// Makes the platform's store the one entries go to, retrying if an earlier
+/// attempt failed transiently (for example before the keyring daemon started).
 fn store() -> Result<(), String> {
-    static STORE: OnceLock<Result<(), String>> = OnceLock::new();
-    STORE
-        .get_or_init(|| {
-            #[cfg(all(unix, not(target_os = "macos")))]
-            let store = zbus_secret_service_keyring_store::Store::new();
-            #[cfg(target_os = "macos")]
-            let store = apple_native_keyring_store::keychain::Store::new();
-            #[cfg(windows)]
-            let store = windows_native_keyring_store::Store::new();
-            match store {
-                Ok(store) => {
-                    keyring_core::set_default_store(store);
-                    Ok(())
-                }
-                Err(error) => Err(error.to_string()),
+    static STORE: StoreInit = StoreInit::new();
+    STORE.ensure(|| {
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let store = zbus_secret_service_keyring_store::Store::new();
+        #[cfg(target_os = "macos")]
+        let store = apple_native_keyring_store::keychain::Store::new();
+        #[cfg(windows)]
+        let store = windows_native_keyring_store::Store::new();
+        match store {
+            Ok(store) => {
+                keyring_core::set_default_store(store);
+                Ok(())
             }
-        })
-        .clone()
+            Err(error) => Err(error.to_string()),
+        }
+    })
 }
 
 fn entry(service: &str, account: &str) -> Result<keyring_core::Entry, String> {
@@ -61,5 +80,40 @@ pub fn delete(service: &str, account: &str) -> Result<(), String> {
     match entry(service, account)?.delete_credential() {
         Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
         Err(error) => Err(error.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn store_init_retries_after_transient_error() {
+        let init = StoreInit::new();
+        let mut attempts = 0;
+
+        let err = init
+            .ensure(|| {
+                attempts += 1;
+                Err("keyring daemon unavailable".to_owned())
+            })
+            .unwrap_err();
+        assert_eq!(err, "keyring daemon unavailable");
+        assert_eq!(attempts, 1);
+
+        init.ensure(|| {
+            attempts += 1;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(attempts, 2);
+
+        // Once initialized, subsequent calls do not re-run init.
+        init.ensure(|| {
+            attempts += 1;
+            Err("must not run again".to_owned())
+        })
+        .unwrap();
+        assert_eq!(attempts, 2);
     }
 }
