@@ -339,7 +339,7 @@ impl Shared {
                     Some(running) if !running.more.is_empty() => {
                         let more: Vec<Option<u32>> =
                             running.more.drain(..).map(|want| want.max_width).collect();
-                        running.widths.extend(&more);
+                        running.widths = more.clone();
                         more
                     }
                     _ => Vec::new(),

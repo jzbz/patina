@@ -110,7 +110,9 @@ pub fn keyring<T: Send + 'static>(
             .name("keyring".into())
             .spawn(move || {
                 for job in receiver {
-                    job();
+                    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)).is_err() {
+                        log::warn!("a keyring task panicked");
+                    }
                 }
             });
         if let Err(error) = spawned {
@@ -160,6 +162,18 @@ pub fn load<T: Send + 'static>(
         let spawned = std::thread::Builder::new()
             .name("jellyfin".into())
             .spawn(move || {
+                struct SlotGuard(Arc<LoadQueue>);
+                impl Drop for SlotGuard {
+                    fn drop(&mut self) {
+                        let mut jobs = self
+                            .0
+                            .jobs
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        jobs.1 = jobs.1.saturating_sub(1);
+                    }
+                }
+                let _guard = SlotGuard(worker.clone());
                 loop {
                     let job = {
                         let mut jobs = worker
@@ -176,7 +190,9 @@ pub fn load<T: Send + 'static>(
                                 .unwrap_or_else(std::sync::PoisonError::into_inner);
                         }
                     };
-                    job();
+                    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)).is_err() {
+                        log::warn!("a Jellyfin load task panicked");
+                    }
                 }
             });
         match spawned {
@@ -405,9 +421,11 @@ impl Session {
     /// as does a change of account made since.
     fn token_loaded(&self, server: Server, token: Result<Option<String>, String>) {
         let now = self.server(&server.id);
-        if self.account(&server.id).is_some() || now.is_none_or(|now| now.user_id != server.user_id)
+        if self.account(&server.id).is_some()
+            || self.expired.borrow().iter().any(|id| id == &server.id)
+            || now.is_none_or(|now| now.user_id != server.user_id)
         {
-            log::debug!("{} was signed in to meanwhile", server.name);
+            log::debug!("{} was signed in to or expired meanwhile", server.name);
             return;
         }
         match token {
@@ -1481,12 +1499,12 @@ impl SignIn {
             });
             return;
         }
-        if self.polling.replace(true) {
-            return;
-        }
         let Some((client, info)) = self.server.borrow().clone() else {
             return;
         };
+        if self.polling.replace(true) {
+            return;
+        }
         let secret = self.secret.borrow().clone();
         let request = self.request.get();
         let weak = self.this.clone();
@@ -1505,10 +1523,10 @@ impl SignIn {
                 let Some(this) = weak.upgrade() else {
                     return;
                 };
-                this.polling.set(false);
                 if this.request.get() != request {
                     return;
                 }
+                this.polling.set(false);
                 match answer {
                     Ok(None) => {}
                     Ok(Some((client, auth))) => {
@@ -1957,6 +1975,34 @@ mod tests {
         );
         let new_url = Url::parse("https://new.example/Items/1/Images/Primary").unwrap();
         assert!(session.clients.for_url(&new_url).is_some());
+    }
+
+    #[test]
+    fn token_loaded_does_not_resurrect_expired_server() {
+        let folder = Folder::new("token-expired");
+        let session = session(&folder);
+        let saved = server("s1", "u1");
+        session.store.borrow_mut().add(saved.clone());
+        session.expire("s1");
+
+        session.token_loaded(saved, Ok(Some("stale-token".into())));
+        assert!(
+            session.account("s1").is_none(),
+            "delayed token_loaded must not resurrect an expired server"
+        );
+    }
+
+    #[test]
+    fn poll_quick_connect_does_not_stick_polling_without_server() {
+        let folder = Folder::new("qc-no-server");
+        let session = session(&folder);
+        let flow = SignIn::new(&session, |_| {});
+        flow.code_since.set(Some(Instant::now()));
+        flow.poll_quick_connect();
+        assert!(
+            !flow.polling.get(),
+            "poll_quick_connect must not leave polling=true when server is None"
+        );
     }
 
     /// A playback that began under one user and reports after another has
