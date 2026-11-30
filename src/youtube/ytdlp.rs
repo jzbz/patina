@@ -266,6 +266,7 @@ impl Ytdlp {
             return Ok(SearchResults::default());
         }
         let encoded: String = url::form_urlencoded::byte_serialize(query.as_bytes()).collect();
+        let pct_encoded = encoded.replace('+', "%20");
         let filter: String =
             url::form_urlencoded::byte_serialize(CHANNELS_FILTER.as_bytes()).collect();
         let urls = [
@@ -279,7 +280,7 @@ impl Ytdlp {
                 &["ytsearch", "search_query"],
                 SEARCH_LIMIT,
                 cancel,
-                &[&query, &encoded],
+                &[&query, &encoded, &pct_encoded],
             )?
             .into_iter();
         let videos = answers
@@ -668,25 +669,75 @@ pub fn hook_failure(said: &str) -> Option<Error> {
 }
 
 /// yt-dlp's words, safe to show and keep: without the prefix, stream addresses
-/// (which hold the user's address), or anything else that shouldn't be repeated.
+/// (which hold the user's address), embedded URL credentials, search queries,
+/// or anything else that shouldn't be repeated.
 fn scrub(line: &str, secrets: &[&str]) -> String {
-    let line = line.strip_prefix("ERROR:").unwrap_or(line);
-    let mut text: String = line
-        .split_whitespace()
-        .map(|word| {
-            if word.contains("googlevideo.com") || word.contains("ip=") {
-                "[address]"
-            } else {
-                word
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ");
+    let mut text = line.strip_prefix("ERROR:").unwrap_or(line).to_owned();
     for secret in secrets.iter().filter(|secret| !secret.is_empty()) {
         text = text.replace(secret, "[…]");
     }
+    let text: String = text
+        .split_whitespace()
+        .map(scrub_word)
+        .collect::<Vec<_>>()
+        .join(" ");
     let text = clean_text(&text);
     text.chars().take(300).collect()
+}
+
+fn scrub_word(word: &str) -> String {
+    let lower = word.to_ascii_lowercase();
+    if lower.contains("googlevideo.com") || lower.contains("ip=") || lower.contains("ip%3d") {
+        return "[address]".to_owned();
+    }
+    let mut out = redact_url_userinfo(word);
+    out = redact_query_param(&out, "search_query=");
+    out
+}
+
+/// Replaces `user[:pass]@` inside any `scheme://...@host` authority in `word`.
+fn redact_url_userinfo(word: &str) -> String {
+    let mut result = String::with_capacity(word.len());
+    let mut rest = word;
+    while let Some(scheme_end) = rest.find("://") {
+        let after_scheme = scheme_end + 3;
+        result.push_str(&rest[..after_scheme]);
+        rest = &rest[after_scheme..];
+        let auth_end = rest
+            .find(['/', '?', '#', '\'', '"', ')', ']', '>', ','])
+            .unwrap_or(rest.len());
+        let authority = &rest[..auth_end];
+        if let Some(at) = authority.rfind('@') {
+            result.push_str("[…]");
+            result.push_str(&authority[at..]);
+        } else {
+            result.push_str(authority);
+        }
+        rest = &rest[auth_end..];
+    }
+    result.push_str(rest);
+    result
+}
+
+/// Replaces the value of a query parameter (matched ASCII case-insensitively).
+fn redact_query_param(word: &str, param: &str) -> String {
+    let mut result = String::with_capacity(word.len());
+    let mut rest = word;
+    loop {
+        let lower = rest.to_ascii_lowercase();
+        let Some(pos) = lower.find(param) else {
+            result.push_str(rest);
+            return result;
+        };
+        let value_start = pos + param.len();
+        result.push_str(&rest[..value_start]);
+        rest = &rest[value_start..];
+        let value_end = rest
+            .find(['&', '#', '\'', '"', ')', ']', '>'])
+            .unwrap_or(rest.len());
+        result.push_str("[…]");
+        rest = &rest[value_end..];
+    }
 }
 
 /// A number that could be a count.
@@ -1586,6 +1637,45 @@ mod tests {
         for answer in tool.listings(&[owner(), owner()], &Cancel::default()) {
             assert_eq!(answer.unwrap_err().kind, Failure::Missing);
         }
+    }
+
+    #[test]
+    fn scrub_redacts_url_userinfo_search_queries_and_case_variants() {
+        let proxy_err = failure_of("ERROR: ProxyError http://alice:s3cr3t@proxy.example:8080/path");
+        assert!(
+            !proxy_err.detail.contains("s3cr3t") && !proxy_err.detail.contains("alice"),
+            "proxy userinfo leaked: {}",
+            proxy_err.detail
+        );
+        assert!(
+            proxy_err.detail.contains("proxy.example:8080"),
+            "proxy host should remain readable: {}",
+            proxy_err.detail
+        );
+
+        let upper_stream = scrub(
+            "ERROR: failed https://rr1.GOOGLEVIDEO.COM/video?IP=1.2.3.4",
+            &[],
+        );
+        assert!(
+            !upper_stream.contains("1.2.3.4") && !upper_stream.contains("GOOGLEVIDEO"),
+            "case-variant googlevideo/IP leaked: {upper_stream}"
+        );
+
+        let pct_ip = scrub("ERROR: failed https://example.com/?x=1&ip%3D1.2.3.4", &[]);
+        assert!(
+            !pct_ip.contains("1.2.3.4"),
+            "percent-encoded ip leaked: {pct_ip}"
+        );
+
+        let search_url = scrub(
+            "ERROR: https://www.youtube.com/results?search_query=my%20private%20search&sp=EgIQAg%3D%3D",
+            &[],
+        );
+        assert!(
+            !search_url.contains("private"),
+            "search_query leaked: {search_url}"
+        );
     }
 
     #[cfg(unix)]
