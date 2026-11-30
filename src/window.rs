@@ -4387,6 +4387,8 @@ impl PlayerController {
     fn jellyfin_ended(&self) -> Option<String> {
         self.jellyfin_timer.stop();
         self.jellyfin_tracks.set(false);
+        self.jellyfin_tiles.borrow_mut().take();
+        self.window.global::<Playback>().set_preview_ready(false);
         self.reset_segments();
         let session = self.app().jellyfin();
         let never_played = self.jellyfin_start_pending.replace(false);
@@ -4485,6 +4487,9 @@ impl PlayerController {
         }
         if playing {
             self.jellyfin_ended();
+        } else {
+            self.jellyfin_tiles.borrow_mut().take();
+            self.window.global::<Playback>().set_preview_ready(false);
         }
         self.player().command(&["stop"]);
         let name = self
@@ -6960,11 +6965,12 @@ mod tests {
         assert_eq!((pw, ph), (400.0, 225.0));
     }
 
-    #[test]
-    fn post_close_commands_and_timers_do_not_panic() {
+    fn controller_for_test(
+        tag: &str,
+    ) -> Option<(Rc<App>, Rc<PlayerController>, std::path::PathBuf)> {
         i_slint_backend_testing::init_no_event_loop();
         let root = std::env::temp_dir().join(format!(
-            "patina-post-close-test-{}-{}",
+            "patina-{tag}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -6986,7 +6992,7 @@ mod tests {
             Err(error) => {
                 let _ = std::fs::remove_dir_all(&root);
                 crate::mpv::testing::skip("PATINA_TEST_REQUIRE_MPV", &error);
-                return;
+                return None;
             }
         };
         let window = PlayerWindow::new().unwrap();
@@ -7079,6 +7085,14 @@ mod tests {
             music_drawer: Cell::new(MUSIC_DRAWER),
             music_snap_timer: Timer::default(),
         });
+        Some((app, controller, root))
+    }
+
+    #[test]
+    fn post_close_commands_and_timers_do_not_panic() {
+        let Some((_app, controller, root)) = controller_for_test("post-close-test") else {
+            return;
+        };
 
         controller
             .eq_timer
@@ -7098,6 +7112,87 @@ mod tests {
         assert!(!controller.osd_timer.running());
         assert!(!controller.jellyfin_timer.running());
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn jellyfin_ended_and_sign_out_release_trickplay_tiles() {
+        let Some((_app, controller, root)) = controller_for_test("jellyfin-tiles-test") else {
+            return;
+        };
+        let make_tiles = || {
+            let client = crate::jellyfin::api::Client::new(
+                url::Url::parse("https://jellyfin.example").unwrap(),
+                crate::jellyfin::auth::Identity::new("Patina", "dev-1"),
+                None,
+            )
+            .unwrap()
+            .with_session("secret-token", "user-1");
+            let playing = playback::Playing {
+                entry: session::entry_url("srv1", "item1").unwrap(),
+                server_id: "srv1".into(),
+                user_id: "user1".into(),
+                item_id: "item1".into(),
+                title: "Movie".into(),
+                audio_only: false,
+                has_lyrics: false,
+                play_session_id: None,
+                media_source_id: "src-1".into(),
+                live_stream_id: None,
+                method: crate::jellyfin::models::PlayMethod::DirectPlay,
+                streams: Vec::new(),
+                external: Vec::new(),
+                audio: None,
+                subtitle: None,
+                start: 0.0,
+                shown: playback::Shown::default(),
+                versions: Vec::new(),
+                trickplay: vec![crate::jellyfin::models::TrickplayInfo {
+                    width: 320,
+                    height: 180,
+                    tile_width: 10,
+                    tile_height: 10,
+                    thumbnail_count: 10,
+                    interval: 10_000,
+                    bandwidth: 1000,
+                }],
+                duration: Some(100.0),
+                bitrate: None,
+            };
+            let tiles = trickplay::Tiles::new(client, &playing, 320).unwrap();
+            (playing, tiles)
+        };
+
+        let (playing, tiles) = make_tiles();
+        let weak_tiles = Rc::downgrade(&tiles);
+        *controller.jellyfin.borrow_mut() = Some(playing);
+        *controller.jellyfin_tiles.borrow_mut() = Some(tiles);
+        controller.jellyfin_ended();
+        assert!(
+            controller.jellyfin_tiles.borrow().is_none(),
+            "jellyfin_ended must clear trickplay tiles"
+        );
+        assert!(
+            weak_tiles.upgrade().is_none(),
+            "trickplay tiles and client token must be dropped on jellyfin_ended"
+        );
+
+        let (_playing, tiles) = make_tiles();
+        let weak_tiles = Rc::downgrade(&tiles);
+        controller.loading.set(true);
+        controller.state.borrow_mut().path = session::entry_url("srv1", "item1").unwrap();
+        *controller.jellyfin_tiles.borrow_mut() = Some(tiles);
+        controller.jellyfin_signing_out("srv1");
+        assert!(
+            controller.jellyfin_tiles.borrow().is_none(),
+            "jellyfin_signing_out must clear trickplay tiles while loading"
+        );
+        assert!(
+            weak_tiles.upgrade().is_none(),
+            "trickplay tiles and client token must be dropped on sign-out"
+        );
+
+        controller.close();
         let _ = std::fs::remove_dir_all(&root);
     }
 
