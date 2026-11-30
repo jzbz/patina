@@ -368,15 +368,31 @@ fn give_ytdl_title(mpv: &Mpv) {
     }
 }
 
-/// Keeps only the latest change of each property within one batch.
+/// Keeps only the latest change of each property within one segment of a
+/// batch, without crossing StartFile/EndFile boundaries or letting `Node::None`
+/// evict the last non-None value.
 fn coalesce_property_changes(batch: &mut Vec<Event>) {
-    let mut seen = std::collections::HashSet::new();
+    let mut seen_value = std::collections::HashSet::new();
+    let mut seen_none = std::collections::HashSet::new();
     let mut keep = vec![true; batch.len()];
     for (index, event) in batch.iter().enumerate().rev() {
-        if let Event::PropertyChange { userdata, .. } = event
-            && !seen.insert(*userdata)
-        {
-            keep[index] = false;
+        match event {
+            Event::StartFile { .. } | Event::EndFile { .. } => {
+                seen_value.clear();
+                seen_none.clear();
+            }
+            Event::PropertyChange {
+                userdata, value, ..
+            } => {
+                if matches!(value, Node::None) {
+                    if seen_value.contains(userdata) || !seen_none.insert(*userdata) {
+                        keep[index] = false;
+                    }
+                } else if !seen_value.insert(*userdata) {
+                    keep[index] = false;
+                }
+            }
+            _ => {}
         }
     }
     let mut index = 0;
@@ -759,6 +775,36 @@ mod tests {
         assert_eq!(
             batch,
             vec![Event::FileLoaded, change(2, 5.0), change(1, 2.0)]
+        );
+    }
+
+    #[test]
+    fn coalescing_respects_file_boundaries_and_preserves_last_value_before_none() {
+        let none = |userdata: u64| Event::PropertyChange {
+            userdata,
+            name: String::new(),
+            value: Node::None,
+        };
+        let end = Event::EndFile {
+            reason: crate::mpv::EndFileReason::Eof,
+            error: None,
+            playlist_entry_id: 1,
+        };
+        let start = Event::StartFile {
+            playlist_entry_id: 2,
+        };
+        let mut batch = vec![
+            change(1, 5.0),
+            change(1, 8.6),
+            none(1),
+            end.clone(),
+            start.clone(),
+            change(1, 0.0),
+        ];
+        coalesce_property_changes(&mut batch);
+        assert_eq!(
+            batch,
+            vec![change(1, 8.6), none(1), end, start, change(1, 0.0)]
         );
     }
 }
