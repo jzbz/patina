@@ -78,10 +78,26 @@ impl std::fmt::Display for Error {
 }
 
 /// An OpenSubtitles account, for more downloads a day.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Account {
     pub username: String,
     pub password: String,
+}
+
+impl std::fmt::Debug for Account {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Account")
+            .field("username", &self.username)
+            .field(
+                "password",
+                if self.password.is_empty() {
+                    &""
+                } else {
+                    &"(set)"
+                },
+            )
+            .finish()
+    }
 }
 
 /// What to look for.
@@ -380,9 +396,10 @@ impl Client {
             if status == 429 && attempt == 0 {
                 let mut state = self.state();
                 state.remaining = Some(0);
-                state
-                    .renews
-                    .get_or_insert(Instant::now() + Duration::from_secs(1));
+                let now = Instant::now();
+                if state.renews.is_none_or(|at| at <= now) {
+                    state.renews = Some(now + Duration::from_secs(1));
+                }
                 continue;
             }
             return Ok(Reply { status, body });
@@ -988,5 +1005,35 @@ mod tests {
         );
         assert_eq!(client.download(1), Err(Error::BadApiKey));
         assert!(matches!(Client::new("  ", None), Err(Error::NoApiKey)));
+    }
+
+    #[test]
+    fn account_debug_redacts_password() {
+        let account = Account {
+            username: "someone".into(),
+            password: "super-secret-password".into(),
+        };
+        let formatted = format!("{account:?}");
+        assert!(
+            !formatted.contains("super-secret-password"),
+            "Account Debug leaked password: {formatted}"
+        );
+        assert!(formatted.contains("someone"), "{formatted}");
+    }
+
+    #[test]
+    fn rate_limited_retry_waits_even_with_stale_renews() {
+        let (api, _requests) = serve(|_| vec![(429, "{}".into()), (200, r#"{"data": []}"#.into())]);
+        let client = client(&api, None);
+        // Simulate a prior response leaving a past renewal timestamp in state.
+        client.state().renews = Some(Instant::now() - Duration::from_secs(5));
+        let started = Instant::now();
+        let reply = client.request("GET", "/subtitles", &[], None).unwrap();
+        assert_eq!(reply.status, 200);
+        assert!(
+            started.elapsed() >= Duration::from_millis(800),
+            "429 retry did not back off when state.renews was stale (elapsed {:?})",
+            started.elapsed()
+        );
     }
 }
