@@ -22,7 +22,7 @@ type UpdateCallback = Box<dyn Fn() + Send + Sync>;
 
 pub struct RenderContext {
     raw: NonNull<ffi::mpv_render_context>,
-    update: Option<Box<UpdateCallback>>,
+    update: Option<NonNull<UpdateCallback>>,
     mpv: Arc<Mpv>,
 }
 
@@ -120,11 +120,31 @@ impl RenderContext {
     /// Renders the current frame of a software context into `pixels`, as
     /// `width`×`height` RGB with an unused fourth byte per pixel.
     pub fn render_software(&self, width: u32, height: u32, pixels: &mut [u8]) -> Result<()> {
-        let stride = width as usize * 4;
-        if pixels.len() < stride * height as usize {
+        if width == 0 || height == 0 {
+            return Err(super::Error::new(
+                -4,
+                "software render dimensions must be non-zero",
+            ));
+        }
+        let w = c_int::try_from(width)
+            .map_err(|_| super::Error::new(-4, "software render width out of range"))?;
+        let h = c_int::try_from(height)
+            .map_err(|_| super::Error::new(-4, "software render height out of range"))?;
+        let stride = usize::try_from(width)
+            .ok()
+            .and_then(|w| w.checked_mul(4))
+            .ok_or_else(|| super::Error::new(-4, "software render stride overflow"))?;
+        let required = usize::try_from(height)
+            .ok()
+            .and_then(|h| stride.checked_mul(h))
+            .ok_or_else(|| super::Error::new(-4, "software render buffer size overflow"))?;
+        if pixels.len() < required {
             return Err(super::Error::new(-4, "pixel buffer too small"));
         }
-        let mut size: [c_int; 2] = [width as c_int, height as c_int];
+        if !pixels.as_ptr().addr().is_multiple_of(4) {
+            return Err(super::Error::new(-4, "pixel buffer must be 4-byte aligned"));
+        }
+        let mut size: [c_int; 2] = [w, h];
         let mut stride_param: usize = stride;
         let mut params = [
             ffi::mpv_render_param {
@@ -148,8 +168,9 @@ impl RenderContext {
                 data: ptr::null_mut(),
             },
         ];
-        // SAFETY: valid context; the buffer holds `stride * height` bytes and
-        // outlives the call, as do the other parameters.
+        // SAFETY: valid context; dimensions are positive `c_int`s, `pixels` is
+        // 4-byte aligned and holds at least `stride * height` bytes, and all
+        // pointees outlive the call.
         let code = unsafe {
             (self.mpv.api().mpv_render_context_render)(self.raw.as_ptr(), params.as_mut_ptr())
         };
@@ -160,10 +181,12 @@ impl RenderContext {
     ///
     /// The callback runs on an mpv thread and must not call into mpv.
     pub fn set_update_callback(&mut self, callback: impl Fn() + Send + Sync + 'static) {
-        let callback: Box<UpdateCallback> = Box::new(Box::new(callback));
-        let data = (&*callback as *const UpdateCallback).cast_mut().cast();
+        // Convert to a raw pointer before handing it to mpv so we never move a
+        // live `Box` while an mpv thread may be reading through `trampoline`.
+        let callback = NonNull::from(Box::leak(Box::new(Box::new(callback) as UpdateCallback)));
+        let data = callback.as_ptr().cast();
         // SAFETY: `data` stays valid until the callback is replaced or removed
-        // in Drop, which happens before `self.update` is dropped.
+        // in Drop, which happens before the allocation is reclaimed.
         unsafe {
             (self.mpv.api().mpv_render_context_set_update_callback)(
                 self.raw.as_ptr(),
@@ -171,7 +194,13 @@ impl RenderContext {
                 data,
             );
         }
-        self.update = Some(callback);
+        if let Some(previous) = self.update.replace(callback) {
+            // SAFETY: libmpv has already replaced the callback under its lock,
+            // so `previous` will not be read again and was created by Box::leak.
+            unsafe {
+                drop(Box::from_raw(previous.as_ptr()));
+            }
+        }
     }
 
     /// Returns true when a new video frame is ready to be rendered.
@@ -238,6 +267,13 @@ impl Drop for RenderContext {
             (api.mpv_render_context_set_update_callback)(self.raw.as_ptr(), None, ptr::null_mut());
             (api.mpv_render_context_free)(self.raw.as_ptr());
         }
+        if let Some(update) = self.update.take() {
+            // SAFETY: the callback was cleared and the render context freed, so
+            // `update` is no longer aliased and was allocated by Box::leak.
+            unsafe {
+                drop(Box::from_raw(update.as_ptr()));
+            }
+        }
     }
 }
 
@@ -249,4 +285,92 @@ unsafe extern "C" fn trampoline(data: *mut c_void) {
     // alive until the callback is unregistered. Panics must not unwind into C.
     let callback = unsafe { &*data.cast::<UpdateCallback>() };
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(callback));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn software_context() -> Option<RenderContext> {
+        let builder = match Mpv::builder() {
+            Ok(builder) => builder,
+            Err(error) => {
+                crate::mpv::testing::skip("PATINA_TEST_REQUIRE_MPV", &error);
+                return None;
+            }
+        };
+        for (name, value) in [
+            ("vo", "libmpv"),
+            ("ao", "null"),
+            ("idle", "yes"),
+            ("config", "no"),
+            ("terminal", "no"),
+        ] {
+            builder.set_option(name, value).unwrap();
+        }
+        let mpv = Arc::new(builder.initialize().unwrap());
+        Some(RenderContext::new_software(mpv).unwrap())
+    }
+
+    #[test]
+    fn render_software_rejects_invalid_dimensions_and_unaligned_buffers() {
+        let Some(mut ctx) = software_context() else {
+            return;
+        };
+        // Guaranteed 4-byte aligned backing storage so slicing at +1 is unaligned.
+        let mut backing = vec![0u32; 32];
+        // SAFETY: `backing` is initialized and valid for `backing.len() * 4` bytes.
+        let bytes = unsafe {
+            std::slice::from_raw_parts_mut(backing.as_mut_ptr().cast::<u8>(), backing.len() * 4)
+        };
+        assert_eq!(bytes.as_ptr().addr() % 4, 0);
+
+        let zero_err = ctx
+            .render_software(0, 4, bytes)
+            .expect_err("zero width must be rejected");
+        assert_eq!(zero_err.code, -4);
+
+        let zero_h_err = ctx
+            .render_software(4, 0, bytes)
+            .expect_err("zero height must be rejected");
+        assert_eq!(zero_h_err.code, -4);
+
+        let unaligned_err = ctx
+            .render_software(4, 4, &mut bytes[1..])
+            .expect_err("unaligned pixel buffer must be rejected");
+        assert_eq!(unaligned_err.code, -4);
+
+        let huge_err = ctx
+            .render_software(u32::MAX, 2, bytes)
+            .expect_err("dimensions exceeding c_int must be rejected");
+        assert_eq!(huge_err.code, -4);
+
+        let small_err = ctx
+            .render_software(4, 4, &mut bytes[..60])
+            .expect_err("short pixel buffer must be rejected");
+        assert_eq!(small_err.code, -4);
+
+        ctx.render_software(4, 4, &mut bytes[..64])
+            .expect("valid aligned buffer should render");
+
+        let first = Arc::new(());
+        let first_weak = Arc::downgrade(&first);
+        ctx.set_update_callback(move || {
+            let _keep = &first;
+        });
+        let second = Arc::new(());
+        let second_weak = Arc::downgrade(&second);
+        ctx.set_update_callback(move || {
+            let _keep = &second;
+        });
+        assert!(
+            first_weak.upgrade().is_none(),
+            "replaced update callback must be dropped"
+        );
+        drop(ctx);
+        assert!(
+            second_weak.upgrade().is_none(),
+            "update callback must be dropped with RenderContext"
+        );
+    }
 }
