@@ -206,9 +206,15 @@ fn query_value(value: &str) -> String {
     auth::encode(value).replace("%2C", ",")
 }
 
-/// A path segment from an id the server gave.
+/// A path segment from an id the server gave. Literal `.` and `..` are
+/// double-encoded because WHATWG URL parsing (`Url::set_path`) resolves both
+/// raw and single-percent-encoded dot segments (`%2E`, `%2E%2E`).
 fn segment(value: &str) -> String {
-    auth::encode(value)
+    match value {
+        "." => "%252E".to_owned(),
+        ".." => "%252E%252E".to_owned(),
+        other => auth::encode(other),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -706,7 +712,7 @@ impl Client {
         let mut method = method.to_owned();
         let mut url = url;
         let mut body = body;
-        let mut authorized = auth::same_server(&self.base, &url);
+        let mut authorized = self.serves(&url);
         for _ in 0..=MAX_REDIRECTS {
             let mut request = ureq::http::Request::builder()
                 .method(method.as_str())
@@ -739,7 +745,13 @@ impl Client {
                 let next = url
                     .join(&location)
                     .map_err(|error| Error::Network(format!("a bad redirect ({error})")))?;
-                if !auth::same_server(&url, &next) {
+                if !matches!(next.scheme(), "http" | "https")
+                    || !next.username().is_empty()
+                    || next.password().is_some()
+                {
+                    return Err(Error::Network("refused unsafe redirect".into()));
+                }
+                if !self.serves(&next) {
                     let shown = next.origin().ascii_serialization();
                     if follow == Follow::SameServer {
                         return Err(Error::Moved(shown));
@@ -751,8 +763,8 @@ impl Client {
                         )));
                     }
                 }
-                // Decided again at every hop, against this client's server.
-                authorized = authorized && auth::same_server(&self.base, &next);
+                // Decided again at every hop, against this client's server and base path.
+                authorized = authorized && self.serves(&next);
                 // As browsers do: what is answered with 301, 302 or 303 is
                 // asked again as a GET, without its body. 307 and 308 ask
                 // for the same request again.
@@ -1340,7 +1352,7 @@ impl Client {
     pub fn transcode_url(&self, source: &MediaSourceInfo) -> Option<Url> {
         let url = source.transcoding_url.as_deref()?;
         let mut url = auth::resolve(&self.base, &auth::strip_api_key(url));
-        if !auth::same_server(&self.base, &url) {
+        if !self.serves(&url) {
             return None;
         }
         let hls = source
@@ -1355,11 +1367,12 @@ impl Client {
     }
 
     /// An external subtitle's file, without the token; None for one on
-    /// another host, which must not get the header mpv sends.
+    /// another host or outside the server's base path, which must not get the
+    /// header mpv sends.
     pub fn delivery_url(&self, stream: &MediaStream) -> Option<Url> {
         let url = stream.delivery_url.as_deref()?;
         let url = auth::resolve(&self.base, &auth::strip_api_key(url));
-        auth::same_server(&self.base, &url).then_some(url)
+        self.serves(&url).then_some(url)
     }
 
     /// A signed-in GET of an image or trickplay tile. The header goes only
@@ -1371,11 +1384,14 @@ impl Client {
             .body)
     }
 
-    /// Whether `url` is under this client's address: on its server, and
-    /// below its base path.
+    /// Whether `url` is under this client's address: HTTP(S) without userinfo,
+    /// on its server, and below its base path.
     fn serves(&self, url: &Url) -> bool {
         let base = self.base.path().trim_end_matches('/');
-        auth::same_server(&self.base, url)
+        matches!(url.scheme(), "http" | "https")
+            && url.username().is_empty()
+            && url.password().is_none()
+            && auth::same_server(&self.base, url)
             && url
                 .path()
                 .strip_prefix(base)
@@ -2478,5 +2494,62 @@ mod tests {
             "message() must not parse >64 KiB JSON DOMs"
         );
         assert_eq!(message(br#"{"detail":"disk full"}"#), "disk full");
+    }
+
+    #[test]
+    fn subpath_isolation_userinfo_redirects_and_dot_segments_are_enforced() {
+        assert_eq!(segment("."), "%252E");
+        assert_eq!(segment(".."), "%252E%252E");
+        let base = Url::parse("https://proxy.example/jf").unwrap();
+        let client = Client::new(base, identity(), None)
+            .unwrap()
+            .with_session("tok", "u1");
+        // Dot-segment item ID must not traverse above /Items.
+        let url = client.url(&format!("/Items/{}/PlaybackInfo", segment("..")), &[]);
+        assert_eq!(url.path(), "/jf/Items/%252E%252E/PlaybackInfo");
+
+        // Transcode and delivery URLs escaping /jf or carrying userinfo are rejected.
+        let escaped_source = MediaSourceInfo {
+            transcoding_url: Some("https://proxy.example/other/stream.m3u8".into()),
+            ..Default::default()
+        };
+        assert_eq!(client.transcode_url(&escaped_source), None);
+        let userinfo_source = MediaSourceInfo {
+            transcoding_url: Some("https://user:pass@proxy.example/jf/stream.m3u8".into()),
+            ..Default::default()
+        };
+        assert_eq!(client.transcode_url(&userinfo_source), None);
+        let ok_source = MediaSourceInfo {
+            transcoding_url: Some("https://proxy.example/jf/videos/1/main.m3u8".into()),
+            ..Default::default()
+        };
+        assert!(client.transcode_url(&ok_source).is_some());
+
+        let escaped_sub = MediaStream {
+            delivery_url: Some("https://proxy.example/other/sub.srt".into()),
+            ..Default::default()
+        };
+        assert_eq!(client.delivery_url(&escaped_sub), None);
+
+        // Redirect escaping the /jf subpath must fail under Follow::SameServer.
+        let (address, _requests) = serve(|_| {
+            vec![Canned {
+                status: 302,
+                headers: vec![("Location", "/other/steal".into())],
+                body: String::new(),
+            }]
+        });
+        let sub_client = Client::new(
+            Url::parse(&format!("{address}/jf")).unwrap(),
+            identity(),
+            None,
+        )
+        .unwrap()
+        .with_session("secret-token", "u1");
+        let target = sub_client.url("/Items", &[]);
+        assert!(matches!(
+            sub_client.send("GET", target, None, Follow::SameServer, true),
+            Err(Error::Moved(_))
+        ));
     }
 }
