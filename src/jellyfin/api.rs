@@ -1493,25 +1493,33 @@ pub fn image_width(width: u32) -> u32 {
 /// address of Jellyfin's web app (…/web/…), typed or redirected to, means
 /// the server just above it.
 pub fn probe(address: &str, identity: &Identity, ca_file: Option<&Path>) -> Result<Probed, Error> {
-    let base = auth::normalize_address(address)?;
+    let mut base = auth::normalize_address(address)?;
     let client = Client::new(base.clone(), identity.clone(), ca_file)?;
-    let (error, ended) = match client.probe_at(&base) {
+    let (mut error, mut ended) = match client.probe_at(&base) {
         Ok(probed) => return Ok(probed),
         Err(failure) => failure,
     };
-    if error == Error::NotHttps && !address.contains("://") {
+    if error == Error::NotHttps && ca_file.is_none() && !address.contains("://") {
         // https was only assumed, and what answered speaks http, as most
         // servers at home do (Jellyfin's own port, 8096, is http): it is
         // asked again over http, at the same port. The sign-in says the
-        // address is plain http.
+        // address is plain http. When the user pinned a CA certificate, never
+        // downgrade to plain http.
         let mut plain = base.clone();
         let port = base.port_or_known_default();
         if plain.set_scheme("http").is_ok() && plain.set_port(port).is_ok() {
             let client = Client::new(plain.clone(), identity.clone(), ca_file)?;
-            return client.probe_at(&plain).map_err(|(error, _)| error);
+            match client.probe_at(&plain) {
+                Ok(probed) => return Ok(probed),
+                Err(failure) => {
+                    base = plain;
+                    (error, ended) = failure;
+                }
+            }
         }
     }
     if let Error::Tls(reason) = &error
+        && ca_file.is_none()
         && !address.contains("://")
     {
         // https was only assumed, and many servers at home speak http.
@@ -2551,5 +2559,36 @@ mod tests {
             sub_client.send("GET", target, None, Follow::SameServer, true),
             Err(Error::Moved(_))
         ));
+    }
+
+    #[test]
+    fn probe_refuses_http_downgrade_when_ca_file_is_provided() {
+        const TEST_CA: &str = "-----BEGIN CERTIFICATE-----\n\
+MIIBGTCBzKADAgECAhRi6GhOvXWRJkvaJa9eRDNMd2qmajAFBgMrZXAwEjEQMA4G\n\
+A1UEAwwHdGVzdC1jYTAgFw0yNjExMzAwOTA3MDBaGA8yMTI2MTEwNjA5MDcwMFow\n\
+EjEQMA4GA1UEAwwHdGVzdC1jYTAqMAUGAytlcAMhAHM3P7RHKQjgWXlVwtuhtqI6\n\
+hJ3PYDL8M+rs8N5tS8nIozIwMDAdBgNVHQ4EFgQUaZWVOqbFIQ0uEyCX+xI8N8RC\n\
+L5wwDwYDVR0TAQH/BAUwAwEB/zAFBgMrZXADQQC/+tucny3CX/+iaJm32+DdlF+4\n\
+7wZwlCHLv6NoCOtKpH0D+dPMq18dHtuCbxTJ6kM6kk/DYJPZcN5JHh7BYicB\n\
+-----END CERTIFICATE-----\n";
+        let ca_path =
+            std::env::temp_dir().join(format!("patina-test-ca-{}.pem", std::process::id()));
+        std::fs::write(&ca_path, TEST_CA).unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut hello = [0u8; 4096];
+                let _ = stream.read(&mut hello);
+                let _ = stream.write_all(
+                    b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            }
+        });
+        let result = probe(&format!("127.0.0.1:{port}"), &identity(), Some(&ca_path));
+        server.join().unwrap();
+        let _ = std::fs::remove_file(&ca_path);
+        assert_eq!(result, Err(Error::NotHttps));
     }
 }

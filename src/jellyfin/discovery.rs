@@ -138,11 +138,23 @@ fn parse(datagram: &[u8], source: IpAddr) -> Option<Found> {
 }
 
 /// An address an answer gave, as Patina would offer it: an http or https
-/// URL with a host, without a trailing slash. Anything else (another
-/// scheme, a broken URL) is not offered.
+/// URL with a host, without userinfo, query, fragment, or a trailing slash.
+/// Anything else (another scheme, a broken or oversized URL) is not offered.
+const MAX_ADDRESS: usize = 512;
+
 fn web_address(address: &str) -> Option<String> {
-    let url = Url::parse(address.trim()).ok()?;
-    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none_or(str::is_empty) {
+    let trimmed = address.trim();
+    if trimmed.is_empty() || trimmed.len() > MAX_ADDRESS {
+        return None;
+    }
+    let url = Url::parse(trimmed).ok()?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none_or(str::is_empty)
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
         return None;
     }
     Some(super::auth::display_address(&url))
@@ -168,10 +180,9 @@ fn plain(name: &str) -> String {
 /// `address` with its host replaced by `source`: the scheme, port and
 /// path the server reported, at the IP it answered from.
 fn at_source(address: &str, source: IpAddr) -> String {
-    let mut url = match Url::parse(address) {
-        Ok(url) if url.has_host() && matches!(url.scheme(), "http" | "https") => url,
-        _ => Url::parse("http://127.0.0.1:8096").expect("a valid URL"),
-    };
+    let mut url = web_address(address)
+        .and_then(|clean| Url::parse(&clean).ok())
+        .unwrap_or_else(|| Url::parse("http://127.0.0.1:8096").expect("a valid URL"));
     let _ = url.set_ip_host(source);
     super::auth::display_address(&url)
 }
@@ -320,5 +331,23 @@ mod tests {
             at_source("http://172.17.0.2", IpAddr::from([192, 168, 1, 5])),
             "http://192.168.1.5"
         );
+    }
+
+    #[test]
+    fn discovery_rejects_userinfo_query_fragment_and_oversized_addresses() {
+        let oversized = format!("http://10.0.0.2/{}", "a".repeat(MAX_ADDRESS));
+        for bad in [
+            "http://user:pass@10.0.0.2:8096",
+            "http://10.0.0.2:8096/?api_key=abc",
+            "http://10.0.0.2:8096/#frag",
+            oversized.as_str(),
+        ] {
+            assert_eq!(web_address(bad), None, "{bad}");
+            assert_eq!(
+                at_source(bad, IpAddr::from([192, 168, 1, 5])),
+                "http://192.168.1.5:8096",
+                "{bad}"
+            );
+        }
     }
 }
