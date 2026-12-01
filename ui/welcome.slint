@@ -4,6 +4,97 @@ import { Media, Actions, Platform } from "globals.slint";
 import { IconButton, SectionTitle } from "widgets.slint";
 import { Library } from "library-model.slint";
 
+component ResumeHero inherits Rectangle {
+    in property <string> detail;
+    in property <float> progress: -1;
+    callback clicked;
+    border-radius: 10px;
+    background: touch.pressed ? #4db89c3b : touch.has-hover ? #4db89c30 : Theme.accent-soft;
+    border-width: 1px;
+    border-color: Theme.accent-border;
+    accessible-role: button;
+    accessible-label: "Resume Last Playback, " + root.detail;
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    VerticalLayout {
+        padding: 11px;
+        spacing: 9px;
+
+        HorizontalLayout {
+            spacing: 10px;
+            Rectangle {
+                y: (parent.height - self.height) / 2;
+                width: 32px;
+                height: 32px;
+                border-radius: 8px;
+                background: Theme.accent;
+                Image {
+                    x: (parent.width - self.width) / 2 + 1px;
+                    source: @image-url("icons/play.svg");
+                    width: 15px;
+                    height: 15px;
+                    colorize: Theme.accent-text;
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 1px;
+                Text {
+                    text: "Resume Last Playback";
+                    color: Theme.text;
+                    font-size: Theme.font-normal;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.detail;
+                    color: Theme.secondary-text;
+                    font-size: Theme.font-small;
+                    overflow: elide;
+                }
+            }
+            if root.progress > 0: Rectangle {
+                y: (parent.height - self.height) / 2;
+                width: pct.preferred-width + 10px;
+                height: 20px;
+                border-radius: 4px;
+                background: #00000047;
+                pct := Text {
+                    text: round(root.progress * 100) + "%";
+                    color: Theme.playing;
+                    font-size: 11px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        if root.progress > 0: Rectangle {
+            height: 3px;
+            border-radius: 1.5px;
+            background: #ffffff1f;
+            clip: true;
+            Rectangle {
+                x: 0;
+                width: parent.width * clamp(root.progress, 0, 1);
+                height: parent.height;
+                border-radius: parent.border-radius;
+                background: Theme.playing;
+            }
+        }
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
 component WelcomeAction inherits Rectangle {
     in property <image> icon;
     in property <string> title;
@@ -58,7 +149,17 @@ export component WelcomeView inherits Rectangle {
     // Clear Recent was pressed. The window asks first, since clearing empties
     // the whole history.
     callback clear-recent;
-    background: #141416;
+    background: Theme.window-background;
+    clip: true;
+
+    // Soft ambient patina glow behind the app mark in the top-left corner.
+    Rectangle {
+        x: -80px;
+        y: -60px;
+        width: 380px;
+        height: 380px;
+        background: @radial-gradient(circle, #4db89c22 0%, #4db89c00 70%);
+    }
 
     HorizontalLayout {
         padding: 28px;
@@ -116,10 +217,9 @@ export component WelcomeView inherits Rectangle {
                     Rectangle {
                         height: 18px;
                     }
-                    if Media.resume-title != "": WelcomeAction {
-                        icon: @image-url("icons/play.svg");
-                        title: "Resume Last Playback";
+                    if Media.resume-title != "": ResumeHero {
                         detail: Media.resume-title;
+                        progress: Media.resume-progress;
                         clicked => {
                             Actions.open-recent(Media.resume-path);
                         }
@@ -172,20 +272,21 @@ export component WelcomeView inherits Rectangle {
         }
 
         Rectangle {
-            border-radius: Theme.panel-radius;
-            background: #ffffff08;
+            border-radius: 12px;
+            background: Theme.card-background;
             border-width: 1px;
             border-color: Theme.panel-divider;
 
             VerticalLayout {
-                padding: 12px;
+                padding: 14px;
                 spacing: 8px;
                 HorizontalLayout {
                     height: 28px;
                     spacing: 8px;
                     SectionTitle {
                         horizontal-stretch: 1;
-                        text: "Recent";
+                        text: "RECENT";
+                        letter-spacing: Theme.caps-letter-spacing;
                         vertical-alignment: center;
                         overflow: elide;
                     }
@@ -199,6 +300,10 @@ export component WelcomeView inherits Rectangle {
                         }
                     }
                 }
+                Rectangle {
+                    height: 1px;
+                    background: Theme.panel-divider;
+                }
                 if Media.recent.length == 0: Rectangle {
                     vertical-stretch: 1;
                     Text {
@@ -210,17 +315,39 @@ export component WelcomeView inherits Rectangle {
                 if Media.recent.length > 0: ListView {
                     vertical-stretch: 1;
                     for item in Media.recent: Rectangle {
-                        height: 44px;
-                        border-radius: Theme.control-radius;
+                        height: 48px;
+                        border-radius: Theme.panel-radius;
                         background: touch.has-hover ? Theme.hover : transparent;
                         HorizontalLayout {
                             padding-left: 8px;
                             padding-right: 8px;
                             spacing: 10px;
-                            Image {
-                                source: @image-url("icons/file-play.svg");
-                                width: 18px;
-                                colorize: #8cb4ff;
+                            Rectangle {
+                                y: (parent.height - self.height) / 2;
+                                width: 30px;
+                                height: 30px;
+                                border-radius: 7px;
+                                border-width: 1px;
+                                border-color: #ffffff10;
+                                background: item.kind == "jellyfin" ? #9b87f524
+                                    : item.kind == "youtube" ? #ff6b6b22
+                                    : item.kind == "audio" ? #d9a45b24
+                                    : item.kind == "stream" ? #7dc4e422
+                                    : Theme.accent-soft;
+                                Image {
+                                    source: item.kind == "jellyfin" ? @image-url("icons/server.svg")
+                                        : item.kind == "youtube" ? @image-url("icons/list-video.svg")
+                                        : item.kind == "audio" ? @image-url("icons/music.svg")
+                                        : item.kind == "stream" ? @image-url("icons/link.svg")
+                                        : @image-url("icons/file-play.svg");
+                                    width: 16px;
+                                    height: 16px;
+                                    colorize: item.kind == "jellyfin" ? #b5a6ff
+                                        : item.kind == "youtube" ? #ff8787
+                                        : item.kind == "audio" ? #e2b472
+                                        : item.kind == "stream" ? #7dc4e4
+                                        : Theme.playing;
+                                }
                             }
                             VerticalLayout {
                                 alignment: center;

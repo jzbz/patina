@@ -14,9 +14,17 @@ component PanelSection inherits VerticalLayout {
     @children
 }
 
-component Divider inherits Rectangle {
-    height: 1px;
-    background: Theme.panel-divider;
+component SettingCard inherits Rectangle {
+    border-radius: 10px;
+    background: Theme.card-background;
+    border-width: 1px;
+    border-color: Theme.panel-divider;
+
+    VerticalLayout {
+        padding: 10px;
+        spacing: 10px;
+        @children
+    }
 }
 
 // A playlist entry. Drag it to move it; the panel draws where it will land.
@@ -41,7 +49,7 @@ component PlaylistRow inherits Rectangle {
 
     height: 44px;
     border-radius: Theme.control-radius;
-    background: root.item.selected ? Theme.selection : touch.has-hover && !root.dragging ? Theme.hover : transparent;
+    background: root.item.selected ? Theme.selection : root.item.current ? Theme.playing-soft : touch.has-hover && !root.dragging ? Theme.hover : transparent;
     opacity: root.dragged ? 0.45 : 1;
 
     touch := TouchArea {
@@ -470,7 +478,7 @@ component ChaptersPanel inherits VerticalLayout {
         for chapter[index] in Media.chapters: Rectangle {
             height: 34px;
             border-radius: Theme.control-radius;
-            background: chapter.current ? Theme.selection : touch.has-hover ? Theme.hover : transparent;
+            background: chapter.current ? Theme.playing-soft : touch.has-hover ? Theme.hover : transparent;
 
             touch := TouchArea {
                 clicked => {
@@ -706,76 +714,77 @@ component SpeedControl inherits VerticalLayout {
 component VideoPanel inherits ScrollView {
     VerticalLayout {
         padding-right: 8px;
-        spacing: 14px;
+        spacing: 10px;
 
-        if Media.video-tracks.length > 1: PanelSection {
-            title: "VIDEO TRACK";
-            TrackList {
-                tracks: Media.video-tracks;
-                choose(id) => {
-                    Actions.select-track("video", id);
-                }
-            }
-        }
-
-        PanelSection {
-            title: "ASPECT RATIO";
-            Segmented {
-                options: ["Default", "4:3", "16:9", "16:10", "21:9", "5:4"];
-                selected: Playback.aspect-index;
-                activated(index) => {
-                    Actions.patina("aspect " + index);
-                }
-            }
-        }
-
-        PanelSection {
-            title: "CROP";
-            Segmented {
-                options: ["None", "4:3", "16:9", "16:10", "21:9", "5:4"];
-                selected: Playback.crop-index;
-                activated(index) => {
-                    Actions.patina("crop " + index);
-                }
-            }
-        }
-
-        PanelSection {
-            title: "ROTATION";
-            Segmented {
-                options: ["0°", "90°", "180°", "270°"];
-                selected: Playback.rotation / 90;
-                activated(index) => {
-                    Actions.set("video-rotate", index * 90);
-                }
-            }
-            SettingRow {
-                label: "Flip vertically";
-                Switch {
-                    y: 4px;
-                    checked: Playback.flipped;
-                    toggled => {
-                        Actions.patina("toggle-flip");
-                    }
-                }
-            }
-            SettingRow {
-                label: "Mirror horizontally";
-                Switch {
-                    y: 4px;
-                    checked: Playback.mirrored;
-                    toggled => {
-                        Actions.patina("toggle-mirror");
+        if Media.video-tracks.length > 1: SettingCard {
+            PanelSection {
+                title: "VIDEO TRACK";
+                TrackList {
+                    tracks: Media.video-tracks;
+                    choose(id) => {
+                        Actions.select-track("video", id);
                     }
                 }
             }
         }
 
-        Divider { }
-        SpeedControl { }
-        Divider { }
+        SettingCard {
+            PanelSection {
+                title: "ASPECT RATIO";
+                Segmented {
+                    options: ["Default", "4:3", "16:9", "16:10", "21:9", "5:4"];
+                    selected: Playback.aspect-index;
+                    activated(index) => {
+                        Actions.patina("aspect " + index);
+                    }
+                }
+            }
 
-        PanelSection {
+            PanelSection {
+                title: "CROP";
+                Segmented {
+                    options: ["None", "4:3", "16:9", "16:10", "21:9", "5:4"];
+                    selected: Playback.crop-index;
+                    activated(index) => {
+                        Actions.patina("crop " + index);
+                    }
+                }
+            }
+
+            PanelSection {
+                title: "ROTATION";
+                Segmented {
+                    options: ["0°", "90°", "180°", "270°"];
+                    selected: Playback.rotation / 90;
+                    activated(index) => {
+                        Actions.set("video-rotate", index * 90);
+                    }
+                }
+                SettingRow {
+                    label: "Flip vertically";
+                    Switch {
+                        y: 4px;
+                        checked: Playback.flipped;
+                        toggled => {
+                            Actions.patina("toggle-flip");
+                        }
+                    }
+                }
+                SettingRow {
+                    label: "Mirror horizontally";
+                    Switch {
+                        y: 4px;
+                        checked: Playback.mirrored;
+                        toggled => {
+                            Actions.patina("toggle-mirror");
+                        }
+                    }
+                }
+            }
+        }
+
+        SettingCard {
+            SpeedControl { }
             SettingRow {
                 label: "Deinterlace";
                 Switch {
@@ -803,43 +812,43 @@ component VideoPanel inherits ScrollView {
             }
         }
 
-        Divider { }
-
-        PanelSection {
-            title: "COLOR";
-            ValueSlider {
-                label: "Brightness";
-                value: Playback.brightness;
-                changed(value) => {
-                    Actions.set("brightness", round(value));
+        SettingCard {
+            PanelSection {
+                title: "COLOR";
+                ValueSlider {
+                    label: "Brightness";
+                    value: Playback.brightness;
+                    changed(value) => {
+                        Actions.set("brightness", round(value));
+                    }
                 }
-            }
-            ValueSlider {
-                label: "Contrast";
-                value: Playback.contrast;
-                changed(value) => {
-                    Actions.set("contrast", round(value));
+                ValueSlider {
+                    label: "Contrast";
+                    value: Playback.contrast;
+                    changed(value) => {
+                        Actions.set("contrast", round(value));
+                    }
                 }
-            }
-            ValueSlider {
-                label: "Saturation";
-                value: Playback.saturation;
-                changed(value) => {
-                    Actions.set("saturation", round(value));
+                ValueSlider {
+                    label: "Saturation";
+                    value: Playback.saturation;
+                    changed(value) => {
+                        Actions.set("saturation", round(value));
+                    }
                 }
-            }
-            ValueSlider {
-                label: "Gamma";
-                value: Playback.gamma;
-                changed(value) => {
-                    Actions.set("gamma", round(value));
+                ValueSlider {
+                    label: "Gamma";
+                    value: Playback.gamma;
+                    changed(value) => {
+                        Actions.set("gamma", round(value));
+                    }
                 }
-            }
-            ValueSlider {
-                label: "Hue";
-                value: Playback.hue;
-                changed(value) => {
-                    Actions.set("hue", round(value));
+                ValueSlider {
+                    label: "Hue";
+                    value: Playback.hue;
+                    changed(value) => {
+                        Actions.set("hue", round(value));
+                    }
                 }
             }
         }
@@ -918,75 +927,79 @@ component EqualizerBand inherits VerticalLayout {
 component AudioPanel inherits ScrollView {
     VerticalLayout {
         padding-right: 8px;
-        spacing: 14px;
+        spacing: 10px;
 
-        PanelSection {
-            title: "AUDIO TRACK";
-            TrackList {
-                tracks: Media.audio-tracks;
-                choose(id) => {
-                    Actions.select-track("audio", id);
+        SettingCard {
+            PanelSection {
+                title: "AUDIO TRACK";
+                TrackList {
+                    tracks: Media.audio-tracks;
+                    choose(id) => {
+                        Actions.select-track("audio", id);
+                    }
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    TextButton {
+                        text: "Load External Audio…";
+                        enabled: Playback.has-media;
+                        clicked => {
+                            Actions.patina("load-audio");
+                        }
+                    }
                 }
             }
-            HorizontalLayout {
-                alignment: start;
-                TextButton {
-                    text: "Load External Audio…";
-                    enabled: Playback.has-media;
+        }
+
+        SettingCard {
+            ValueSlider {
+                label: "Audio delay";
+                value: Playback.audio-delay;
+                minimum: -5;
+                maximum: 5;
+                step: 0.05;
+                value-text: Format.signed-seconds(Playback.audio-delay);
+                changed(value) => {
+                    Actions.set("audio-delay", round(value * 100) / 100);
+                }
+            }
+        }
+
+        SettingCard {
+            PanelSection {
+                title: "EQUALIZER";
+                HorizontalLayout {
+                    spacing: 2px;
+                    alignment: space-between;
+                    for label[index] in ["32", "64", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"]: EqualizerBand {
+                        label: label;
+                        gain: Playback.eq-gains[index];
+                        changed(gain) => {
+                            Actions.set-eq(index, gain);
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    TextButton {
+                        text: "Reset";
+                        clicked => {
+                            Actions.set-eq(-1, 0);
+                        }
+                    }
+                }
+            }
+        }
+
+        if Media.audio-devices.length > 0: SettingCard {
+            PanelSection {
+                title: "OUTPUT DEVICE";
+                for device in Media.audio-devices: ChoiceRow {
+                    title: device.description;
+                    selected: device.selected;
                     clicked => {
-                        Actions.patina("load-audio");
+                        Actions.set("audio-device", device.name);
                     }
-                }
-            }
-        }
-
-        Divider { }
-
-        ValueSlider {
-            label: "Audio delay";
-            value: Playback.audio-delay;
-            minimum: -5;
-            maximum: 5;
-            step: 0.05;
-            value-text: Format.signed-seconds(Playback.audio-delay);
-            changed(value) => {
-                Actions.set("audio-delay", round(value * 100) / 100);
-            }
-        }
-
-        Divider { }
-
-        PanelSection {
-            title: "EQUALIZER";
-            HorizontalLayout {
-                spacing: 2px;
-                alignment: space-between;
-                for label[index] in ["32", "64", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"]: EqualizerBand {
-                    label: label;
-                    gain: Playback.eq-gains[index];
-                    changed(gain) => {
-                        Actions.set-eq(index, gain);
-                    }
-                }
-            }
-            HorizontalLayout {
-                alignment: end;
-                TextButton {
-                    text: "Reset";
-                    clicked => {
-                        Actions.set-eq(-1, 0);
-                    }
-                }
-            }
-        }
-
-        if Media.audio-devices.length > 0: PanelSection {
-            title: "OUTPUT DEVICE";
-            for device in Media.audio-devices: ChoiceRow {
-                title: device.description;
-                selected: device.selected;
-                clicked => {
-                    Actions.set("audio-device", device.name);
                 }
             }
         }
@@ -1005,7 +1018,7 @@ component SubtitlesPanel inherits ScrollView {
 
     VerticalLayout {
         padding-right: 8px;
-        spacing: 14px;
+        spacing: 10px;
 
         Segmented {
             options: ["Primary", "Secondary"];
@@ -1015,82 +1028,84 @@ component SubtitlesPanel inherits ScrollView {
             }
         }
 
-        if root.which == 0: TrackList {
-            tracks: Media.sub-tracks;
-            choose(id) => {
-                Actions.select-track("sub", id);
+        SettingCard {
+            if root.which == 0: TrackList {
+                tracks: Media.sub-tracks;
+                choose(id) => {
+                    Actions.select-track("sub", id);
+                }
             }
-        }
 
-        if root.which == 1: TrackList {
-            tracks: Media.secondary-sub-tracks;
-            choose(id) => {
-                Actions.select-secondary-sub(id);
+            if root.which == 1: TrackList {
+                tracks: Media.secondary-sub-tracks;
+                choose(id) => {
+                    Actions.select-secondary-sub(id);
+                }
             }
-        }
 
-        HorizontalLayout {
-            spacing: 6px;
-            alignment: start;
-            TextButton {
-                text: "Load External…";
-                enabled: Playback.has-media;
-                clicked => {
-                    Actions.patina("load-subtitles");
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                TextButton {
+                    text: "Load External…";
+                    enabled: Playback.has-media;
+                    clicked => {
+                        Actions.patina("load-subtitles");
+                    }
                 }
             }
         }
 
-        Divider { }
-
-        SettingRow {
-            label: root.which == 0 ? "Show subtitles" : "Show secondary subtitles";
-            Switch {
-                y: 4px;
-                checked: root.which == 0 ? Playback.sub-visible : Playback.secondary-sub-visible;
-                toggled(on) => {
-                    Actions.set(root.which == 0 ? "sub-visibility" : "secondary-sub-visibility", on ? "yes" : "no");
+        SettingCard {
+            SettingRow {
+                label: root.which == 0 ? "Show subtitles" : "Show secondary subtitles";
+                Switch {
+                    y: 4px;
+                    checked: root.which == 0 ? Playback.sub-visible : Playback.secondary-sub-visible;
+                    toggled(on) => {
+                        Actions.set(root.which == 0 ? "sub-visibility" : "secondary-sub-visibility", on ? "yes" : "no");
+                    }
                 }
             }
-        }
 
-        ValueSlider {
-            label: "Delay";
-            property <float> delay: root.which == 0 ? Playback.sub-delay : Playback.secondary-sub-delay;
-            value: self.delay;
-            minimum: -10;
-            maximum: 10;
-            step: 0.05;
-            value-text: Format.signed-seconds(self.delay);
-            changed(value) => {
-                Actions.set(root.which == 0 ? "sub-delay" : "secondary-sub-delay", round(value * 100) / 100);
+            ValueSlider {
+                label: "Delay";
+                property <float> delay: root.which == 0 ? Playback.sub-delay : Playback.secondary-sub-delay;
+                value: self.delay;
+                minimum: -10;
+                maximum: 10;
+                step: 0.05;
+                value-text: Format.signed-seconds(self.delay);
+                changed(value) => {
+                    Actions.set(root.which == 0 ? "sub-delay" : "secondary-sub-delay", round(value * 100) / 100);
+                }
             }
-        }
 
-        if root.which == 0: ValueSlider {
-            label: "Scale";
-            value: Playback.sub-scale;
-            minimum: 0.25;
-            maximum: 3;
-            step: 0.05;
-            default-value: 1;
-            centered: false;
-            value-text: (round(Playback.sub-scale * 100) / 100) + "×";
-            changed(value) => {
-                Actions.set("sub-scale", round(value * 100) / 100);
+            if root.which == 0: ValueSlider {
+                label: "Scale";
+                value: Playback.sub-scale;
+                minimum: 0.25;
+                maximum: 3;
+                step: 0.05;
+                default-value: 1;
+                centered: false;
+                value-text: (round(Playback.sub-scale * 100) / 100) + "×";
+                changed(value) => {
+                    Actions.set("sub-scale", round(value * 100) / 100);
+                }
             }
-        }
 
-        if root.which == 0: ValueSlider {
-            label: "Position";
-            value: Playback.sub-pos;
-            minimum: 0;
-            maximum: 150;
-            step: 1;
-            default-value: 100;
-            centered: false;
-            changed(value) => {
-                Actions.set("sub-pos", round(value));
+            if root.which == 0: ValueSlider {
+                label: "Position";
+                value: Playback.sub-pos;
+                minimum: 0;
+                maximum: 150;
+                step: 1;
+                default-value: 100;
+                centered: false;
+                changed(value) => {
+                    Actions.set("sub-pos", round(value));
+                }
             }
         }
     }
@@ -1143,7 +1158,7 @@ export component Sidebar inherits Rectangle {
                 }
             }
             if !root.drawer: IconButton {
-                y: -2px;
+                y: -1px;
                 icon: @image-url("icons/x.svg");
                 icon-size: 13px;
                 hover-background: true;

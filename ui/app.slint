@@ -1308,7 +1308,7 @@ export component PlayerWindow inherits Window {
             width: min(460px, parent.width - 40px);
             height: error-text.preferred-height + 28px;
             border-radius: Theme.panel-radius;
-            background: root.library-notices ? #1d1d1f : Theme.osd-background;
+            background: root.library-notices ? Theme.surface-background : Theme.osd-background;
             drop-shadow-blur: root.library-notices ? 16px : 0px;
             drop-shadow-color: #00000080;
             error-text := Text {
@@ -1350,6 +1350,7 @@ export component PlayerWindow inherits Window {
                     always-on-top: root.always-on-top;
                     maximized: root.maximized;
                     can-go-home: root.can-go-home;
+                    frameless: Playback.has-media;
                     show-menu(x, y) => {
                         root.open-menu(x, y);
                     }
@@ -1381,7 +1382,7 @@ export component PlayerWindow inherits Window {
             width: notice.width;
             height: notice.height;
             border-radius: 8px;
-            background: #1d1d1f;
+            background: Theme.surface-background;
             drop-shadow-blur: 16px;
             drop-shadow-color: #00000080;
             opacity: Osd.visible ? 1 : 0;
@@ -1498,6 +1499,16 @@ export component PlayerWindow inherits Window {
         // it, all shown while the pointer is over the cover or the strip.
         if root.music-mode: Rectangle {
             property <bool> hover: video-touch.has-hover || music-panel.hovered || music-buttons.hovered;
+
+            // Soft bottom fade blending the album cover smoothly into the
+            // control strip rather than cutting off across a hard seam.
+            if root.music-art-height >= 40px: Rectangle {
+                x: 0;
+                y: root.music-art-height - 36px;
+                width: parent.width;
+                height: 36px;
+                background: @linear-gradient(180deg, #181a1e00 0%, #181a1ef2 100%);
+            }
 
             music-panel := MusicPanel {
                 x: 0;

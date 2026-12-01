@@ -56,6 +56,8 @@ export struct RecentItem {
     title: string,
     path: string,
     detail: string,
+    // "video", "audio", "youtube", "jellyfin", or "stream".
+    kind: string,
 }
 
 export struct DeviceItem {
@@ -208,6 +210,8 @@ export global Media {
     // limited to none.
     in property <string> resume-title;
     in property <string> resume-path;
+    // 0..1 when duration and position are known, or negative for none.
+    in property <float> resume-progress: -1;
     in property <[DeviceItem]> audio-devices;
 }
 

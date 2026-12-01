@@ -29,7 +29,9 @@ component NavEntry inherits Rectangle {
     width: bold.preferred-width + 18px;
     height: 28px;
     border-radius: Theme.control-radius;
-    background: root.current ? Theme.pressed : touch.has-hover ? Theme.hover : transparent;
+    background: root.current ? Theme.segment-active : touch.has-hover ? Theme.hover : transparent;
+    border-width: root.current ? 1px : 0px;
+    border-color: Theme.segment-active-border;
     accessible-role: tab;
     accessible-label: root.title;
     accessible-item-selectable: true;
@@ -957,7 +959,7 @@ export component YouTubeView inherits Rectangle {
     property <bool> compact: root.height < 380px;
     property <length> content-top: banner.y + (banner.visible ? banner.height : 0px) + 10px;
     property <length> content-height: root.height - root.content-top;
-    background: #141416;
+    background: Theme.window-background;
 
     // Takes the keyboard for Backspace (Back), and for Enter, which plays what
     // has the focus and should never reach the window's binding for full

@@ -70,13 +70,14 @@ export global YouTubeUi {
 component Pill inherits Rectangle {
     in property <string> text;
     in property <color> plate: #000000c8;
+    in property <color> ink: white;
     width: label.preferred-width + 10px;
     height: 18px;
     border-radius: 4px;
     background: root.plate;
     label := Text {
         text: root.text;
-        color: Theme.accent-text;
+        color: root.ink;
         font-size: Theme.font-small;
         font-weight: 600;
         vertical-alignment: center;
@@ -92,7 +93,9 @@ component ImageAction inherits Rectangle {
     width: 28px;
     height: 28px;
     border-radius: 14px;
-    background: touch.pressed ? #2368d0 : touch.has-hover || root.active ? Theme.accent : #000000b0;
+    background: touch.pressed ? Theme.accent-pressed : touch.has-hover || root.active ? Theme.accent : #000000b0;
+    border-width: 1px;
+    border-color: touch.has-hover || touch.pressed || root.active ? transparent : #ffffff24;
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => {
@@ -103,7 +106,7 @@ component ImageAction inherits Rectangle {
         source: root.icon;
         width: 15px;
         height: 15px;
-        colorize: white;
+        colorize: touch.has-hover || touch.pressed || root.active ? Theme.accent-text : white;
     }
 
     touch := TouchArea {
@@ -254,6 +257,7 @@ export component VideoCard inherits Rectangle {
             y: 6px;
             text: "Upcoming";
             plate: Theme.accent;
+            ink: Theme.accent-text;
         }
         if root.card.shorts && root.card.live == "": Pill {
             x: 6px;

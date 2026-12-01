@@ -30,7 +30,9 @@ component SidebarItem inherits Rectangle {
     callback clicked;
     height: 30px;
     border-radius: Theme.control-radius;
-    background: root.selected ? Theme.accent : touch.has-hover ? Theme.hover : transparent;
+    background: root.selected ? Theme.selection : touch.has-hover ? Theme.hover : transparent;
+    border-width: root.selected ? 1px : 0px;
+    border-color: Theme.accent-border;
     accessible-role: tab;
     accessible-label: root.text;
     accessible-action-default => {
@@ -40,8 +42,9 @@ component SidebarItem inherits Rectangle {
     Text {
         x: 12px;
         text: root.text;
-        color: root.selected ? Theme.accent-text : Theme.text;
+        color: root.selected ? Theme.playing : Theme.text;
         font-size: Theme.font-normal;
+        font-weight: root.selected ? 600 : 400;
         vertical-alignment: center;
     }
 
@@ -540,7 +543,7 @@ component BindingEditor inherits Rectangle {
 export component PreferencesWindow inherits Window {
     title: "Patina Preferences";
     icon: @image-url("icons/patina.svg");
-    background: #1c1c1e;
+    background: Theme.surface-background;
     preferred-width: 940px;
     preferred-height: 680px;
     min-width: 720px;
@@ -593,7 +596,7 @@ export component PreferencesWindow inherits Window {
     HorizontalLayout {
         Rectangle {
             width: 210px;
-            background: #18181a;
+            background: Theme.surface-sidebar;
 
             VerticalLayout {
                 padding: 12px;

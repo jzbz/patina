@@ -29,6 +29,20 @@ const BATCH_WITHIN: Duration = Duration::from_millis(200);
 /// which is usually PipeWire's JACK and fails the same way.
 const AUDIO_OUTPUTS_WITHOUT_PIPEWIRE: &str = "pulse,alsa";
 
+/// An entry for the welcome screen's Recent list.
+pub struct RecentEntry {
+    pub title: String,
+    pub path: String,
+    pub kind: &'static str,
+}
+
+/// The last-played entry offered by the welcome screen's Resume card.
+pub struct ResumeEntry {
+    pub title: String,
+    pub path: String,
+    pub progress: f32,
+}
+
 pub struct App {
     paths: Paths,
     prefs: RefCell<Rc<Preferences>>,
@@ -340,6 +354,47 @@ impl App {
                 .map_or_else(|| "Jellyfin".to_owned(), |server| server.name),
             None => crate::util::parent_directory(path),
         }
+    }
+
+    /// The kind of source a history entry points to, for the welcome screen's
+    /// Recent list icons.
+    pub fn source_kind(path: &str, section: bool) -> &'static str {
+        if crate::jellyfin::session::parse_entry(path).is_some() {
+            return "jellyfin";
+        }
+        if section || crate::youtube::VideoId::in_address(path).is_some() {
+            return "youtube";
+        }
+        if crate::util::is_url(path) {
+            return "stream";
+        }
+        if let Some(ext) = std::path::Path::new(path)
+            .extension()
+            .and_then(|ext| ext.to_str())
+            && matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "aac"
+                    | "aif"
+                    | "aiff"
+                    | "alac"
+                    | "ape"
+                    | "dff"
+                    | "dsf"
+                    | "flac"
+                    | "m4a"
+                    | "mp3"
+                    | "mpc"
+                    | "oga"
+                    | "ogg"
+                    | "opus"
+                    | "wav"
+                    | "wma"
+                    | "wv"
+            )
+        {
+            return "audio";
+        }
+        "video"
     }
 
     pub fn bindings(&self) -> Rc<Bindings> {
@@ -1643,28 +1698,49 @@ impl App {
         }
     }
 
-    /// Recent files as (title, path), and the title offered for resuming
-    /// with its file's path (empty when there is none).
-    pub fn recent_items(&self) -> (Vec<(String, String)>, (String, String)) {
+    /// Recent files and the entry offered for resuming (empty / negative when
+    /// there is none).
+    pub fn recent_items(&self) -> (Vec<RecentEntry>, ResumeEntry) {
         let history = self.history.borrow();
         let limit = self.prefs().recent_limit;
         let items: Vec<_> = history
             .recent(limit)
-            .map(|entry| (entry.title.clone(), entry.path.clone()))
+            .map(|entry| RecentEntry {
+                kind: Self::source_kind(&entry.path, entry.section),
+                title: entry.title.clone(),
+                path: entry.path.clone(),
+            })
             .collect();
-        let resume = history.entries.first().map(|entry| {
-            let title = if entry.position > 1.0 {
-                format!(
-                    "{} — {}",
-                    entry.title,
-                    crate::util::format_time(entry.position)
-                )
-            } else {
-                entry.title.clone()
-            };
-            (title, entry.path.clone())
-        });
-        (items, resume.unwrap_or_default())
+        let resume = history
+            .entries
+            .first()
+            .map(|entry| {
+                let title = if entry.position > 1.0 {
+                    format!(
+                        "{} — {}",
+                        entry.title,
+                        crate::util::format_time(entry.position)
+                    )
+                } else {
+                    entry.title.clone()
+                };
+                let progress = if entry.duration > 0.0 && entry.position > 1.0 {
+                    (entry.position / entry.duration).clamp(0.0, 1.0) as f32
+                } else {
+                    -1.0
+                };
+                ResumeEntry {
+                    title,
+                    path: entry.path.clone(),
+                    progress,
+                }
+            })
+            .unwrap_or_else(|| ResumeEntry {
+                title: String::new(),
+                path: String::new(),
+                progress: -1.0,
+            });
+        (items, resume)
     }
 
     /// Whether the history has this as sent by the YouTube section, which then
@@ -2028,5 +2104,29 @@ mod tests {
         ] {
             assert_eq!(super::open_uri_source(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn source_kind_classifies_media_sources() {
+        assert_eq!(
+            super::App::source_kind("jellyfin://srv/item-1", false),
+            "jellyfin"
+        );
+        assert_eq!(
+            super::App::source_kind("https://www.youtube.com/watch?v=aqz-KE-bpKQ", false),
+            "youtube"
+        );
+        assert_eq!(
+            super::App::source_kind("https://example.com/live.m3u8", true),
+            "youtube"
+        );
+        assert_eq!(
+            super::App::source_kind("https://example.com/live.m3u8", false),
+            "stream"
+        );
+        assert_eq!(super::App::source_kind("/music/track.FLAC", false), "audio");
+        assert_eq!(super::App::source_kind("/music/song.opus", false), "audio");
+        assert_eq!(super::App::source_kind("/videos/film.mkv", false), "video");
+        assert_eq!(super::App::source_kind("/videos/no-ext", false), "video");
     }
 }

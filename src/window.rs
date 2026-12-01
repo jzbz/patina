@@ -6096,16 +6096,17 @@ impl PlayerController {
         let media = self.window.global::<Media>();
         let items: Vec<RecentItem> = items
             .into_iter()
-            .map(|(title, path)| RecentItem {
-                detail: app.source_place(&path).into(),
-                title: title.into(),
-                path: path.into(),
+            .map(|entry| RecentItem {
+                detail: app.source_place(&entry.path).into(),
+                title: entry.title.into(),
+                path: entry.path.into(),
+                kind: entry.kind.into(),
             })
             .collect();
         media.set_recent(ModelRc::new(VecModel::from(items)));
-        let (title, path) = resume;
-        media.set_resume_title(title.into());
-        media.set_resume_path(path.into());
+        media.set_resume_title(resume.title.into());
+        media.set_resume_path(resume.path.into());
+        media.set_resume_progress(resume.progress);
     }
 
     // ---- Shutdown -------------------------------------------------------

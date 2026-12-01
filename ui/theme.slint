@@ -1,6 +1,5 @@
-// Colors and metrics. The palette follows IINA's dark vibrancy look: smoky
-// translucent panels over the video, white text at a few opacities, and the
-// system-style blue for selections.
+// Colors and metrics. Patina Atelier pairs obsidian-slate translucent panels
+// and quiet frosted-glass chrome with Patina's verdigris accent.
 
 // The interface's typeface, IBM Plex Sans (SIL Open Font License; see
 // fonts/LICENSE), in the weights and style the interface asks for: 400,
@@ -14,37 +13,53 @@ import "fonts/IBMPlexSans-SemiBold.ttf";
 import "fonts/IBMPlexSans-Bold.ttf";
 
 export global Theme {
+    // Window and surface bases.
+    out property <color> window-background: #121316;
+    out property <color> surface-background: #181a1e;
+    out property <color> surface-sidebar: #14161a;
+    out property <color> card-background: #ffffff09;
+    out property <color> card-border: #ffffff14;
+
     // Panels drawn over the video.
-    out property <color> osc-background: #1d1d1fe0;
-    out property <color> osc-border: #ffffff1a;
-    out property <color> panel-background: #1b1b1df2;
+    out property <color> osc-background: #14161adc;
+    out property <color> osc-top: #24272edc;
+    out property <color> osc-border: #ffffff22;
+    out property <color> osc-specular: #ffffff29;
+    out property <color> panel-background: #181a1ef2;
     out property <color> panel-divider: #ffffff14;
-    out property <color> titlebar-background: #242426d0;
-    out property <color> osd-background: #1d1d1fd8;
-    out property <color> menu-background: #2a2a2cf5;
+    out property <color> titlebar-background: #16181ceb;
+    out property <color> osd-background: #16181ce0;
+    out property <color> menu-background: #212429f5;
 
     // Text.
-    out property <color> text: #ffffffeb;
-    out property <color> secondary-text: #ffffff99;
-    out property <color> tertiary-text: #ffffff5c;
+    out property <color> text: #f6f8faf2;
+    out property <color> secondary-text: #e2e8ee9e;
+    out property <color> tertiary-text: #d2dce661;
     out property <color> disabled-text: #ffffff40;
 
     // Controls.
-    out property <color> icon: #ffffffd9;
+    out property <color> icon: #f0f4f8d9;
     out property <color> icon-hover: #ffffff;
     out property <color> icon-disabled: #ffffff4d;
     out property <color> hover: #ffffff14;
     out property <color> pressed: #ffffff24;
-    out property <color> track: #ffffff38;
-    out property <color> track-fill: #ffffffcc;
-    out property <color> track-cache: #ffffff5c;
+    out property <color> segment-active: #ffffff21;
+    out property <color> segment-active-border: #ffffff1f;
+    out property <color> track: #ffffff33;
+    out property <color> track-fill: #6cc4ac;
+    out property <color> track-cache: #ffffff52;
     out property <color> knob: #ffffff;
-    out property <color> field: #00000059;
-    out property <color> field-border: #ffffff1f;
-    out property <color> accent: #2f7ef6;
-    out property <color> accent-text: #ffffff;
-    out property <color> selection: #2f7ef640;
+    out property <color> field: #0000004d;
+    out property <color> field-border: #ffffff1c;
+    out property <color> accent: #4db89c;
+    out property <color> accent-hover: #5dc4a9;
+    out property <color> accent-pressed: #3da388;
+    out property <color> accent-text: #0b1915;
+    out property <color> accent-soft: #4db89c26;
+    out property <color> accent-border: #6cc4ac5c;
+    out property <color> selection: #4db89c30;
     out property <color> playing: #6cc4ac;
+    out property <color> playing-soft: #6cc4ac1f;
     out property <color> danger: #ff6b6b;
 
     // Window chrome.
@@ -63,7 +78,7 @@ export global Theme {
     out property <float> paragraph-line-height: 1.1;
 
     // Metrics.
-    out property <length> osc-radius: 10px;
+    out property <length> osc-radius: 15px;
     out property <length> panel-radius: 8px;
     out property <length> control-radius: 6px;
     out property <length> titlebar-height: 32px;

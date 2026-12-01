@@ -31,7 +31,9 @@ component NavEntry inherits Rectangle {
     width: min(bold.preferred-width, 180px) + 22px;
     height: 28px;
     border-radius: Theme.control-radius;
-    background: root.current ? Theme.pressed : touch.has-hover ? Theme.hover : transparent;
+    background: root.current ? Theme.segment-active : touch.has-hover ? Theme.hover : transparent;
+    border-width: root.current ? 1px : 0px;
+    border-color: Theme.segment-active-border;
     accessible-role: tab;
     accessible-label: root.entry.title;
     accessible-item-selectable: true;
@@ -242,13 +244,13 @@ component LibraryBar inherits HorizontalLayout {
                 x: -nav.content-x;
                 width: 40px;
                 height: nav.height;
-                background: @linear-gradient(90deg, #141416 15%, #14141600 100%);
+                background: @linear-gradient(90deg, #121316 15%, #12131600 100%);
             }
             if nav.content-x > nav.width - nav.content-width + 1px: Rectangle {
                 x: nav.width - self.width - nav.content-x;
                 width: 40px;
                 height: nav.height;
-                background: @linear-gradient(90deg, #14141600 0%, #141416 85%);
+                background: @linear-gradient(90deg, #12131600 0%, #121316 85%);
             }
         }
     }
@@ -950,7 +952,7 @@ export component LibraryView inherits Rectangle {
     property <length> content-top: root.bar-top + 32px + 12px;
     property <length> content-height: root.height - root.content-top;
     property <bool> failed: Library.error != "" && Library.page != "sign-in";
-    background: #141416;
+    background: Theme.window-background;
 
     // Takes the keyboard for Backspace (Back), and for Enter, which opens
     // or plays what has the focus and should never reach the window's
@@ -1038,10 +1040,10 @@ export component LibraryView inherits Rectangle {
                 opacity: 0.32;
             }
             Rectangle {
-                background: @linear-gradient(180deg, #14141600 0%, #14141640 35%, #141416f0 85%, #141416 100%);
+                background: @linear-gradient(180deg, #12131600 0%, #12131640 35%, #121316f0 85%, #121316 100%);
             }
             Rectangle {
-                background: @linear-gradient(90deg, #141416e0 0%, #14141680 45%, #14141600 100%);
+                background: @linear-gradient(90deg, #121316e0 0%, #12131680 45%, #12131600 100%);
             }
         }
 

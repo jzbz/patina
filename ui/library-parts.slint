@@ -321,6 +321,13 @@ export component Artwork inherits Rectangle {
         source: root.source;
         image-fit: abs(root.aspect - root.slot-aspect) < 0.15 ? cover : contain;
     }
+    // Subtle 1px edge ring so dark posters separate cleanly from dark backgrounds.
+    Rectangle {
+        border-radius: root.border-radius;
+        border-width: 1px;
+        border-color: Theme.card-border;
+    }
+    @children
 }
 
 // A round portrait: the signed-in user, an account to sign in as, a person.
@@ -358,7 +365,9 @@ export component PlayOverlay inherits Rectangle {
     width: root.size;
     height: root.size;
     border-radius: root.size / 2;
-    background: touch.pressed ? #2368d0 : touch.has-hover ? Theme.accent : #000000b0;
+    background: touch.pressed ? Theme.accent-pressed : touch.has-hover ? Theme.accent : #000000b0;
+    border-width: 1px;
+    border-color: touch.has-hover || touch.pressed ? transparent : #ffffff24;
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => {
@@ -371,7 +380,7 @@ export component PlayOverlay inherits Rectangle {
         source: @image-url("icons/play.svg");
         width: root.size * 0.4;
         height: self.width;
-        colorize: white;
+        colorize: touch.has-hover || touch.pressed ? Theme.accent-text : white;
     }
 
     // So that a double-click, which plays the item anyway, plays it once.
@@ -789,7 +798,9 @@ export component ChoiceTabs inherits Rectangle {
             for choice[index] in root.choices: Rectangle {
                 width: label.preferred-width + 22px;
                 border-radius: Theme.control-radius - 2px;
-                background: choice.id == root.selected ? Theme.accent : touch.has-hover ? Theme.hover : transparent;
+                background: choice.id == root.selected ? Theme.segment-active : touch.has-hover ? Theme.hover : transparent;
+                border-width: choice.id == root.selected ? 1px : 0px;
+                border-color: Theme.segment-active-border;
                 accessible-role: tab;
                 accessible-label: choice.detail != "" ? choice.title + ", " + choice.detail : choice.title;
                 accessible-item-selectable: true;
@@ -801,7 +812,7 @@ export component ChoiceTabs inherits Rectangle {
                 }
                 KeyFocus {
                     radius: Theme.control-radius - 2px;
-                    ring: choice.id == root.selected ? Theme.accent-text : Theme.accent;
+                    ring: Theme.accent;
                     reveals: root.reveals;
                     activated => {
                         root.activated(choice.id);
@@ -813,8 +824,9 @@ export component ChoiceTabs inherits Rectangle {
                 }
                 label := Text {
                     text: choice.title;
-                    color: choice.id == root.selected ? Theme.accent-text : Theme.text;
+                    color: choice.id == root.selected ? Theme.text : touch.has-hover ? Theme.text : Theme.secondary-text;
                     font-size: 13px;
+                    font-weight: choice.id == root.selected ? 600 : 400;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }
@@ -1020,7 +1032,7 @@ export component Chip inherits Rectangle {
 export component ToggleButton inherits Rectangle {
     in property <image> icon;
     in property <image> checked-icon: root.icon;
-    in property <color> checked-color: Theme.accent;
+    in property <color> checked-color: Theme.playing;
     in property <bool> checked;
     in property <string> label;
     callback toggled(bool);

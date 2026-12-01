@@ -389,8 +389,8 @@ component PersonTile inherits Rectangle {
             width: 84px;
             height: 84px;
             border-radius: self.height / 2;
-            border-width: 2px;
-            border-color: touch.has-hover ? #ffffffb8 : transparent;
+            border-width: touch.has-hover ? 2px : 1px;
+            border-color: touch.has-hover ? #ffffffb8 : Theme.card-border;
             animate border-color { duration: 120ms; }
         }
         Text {

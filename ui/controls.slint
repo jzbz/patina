@@ -27,6 +27,8 @@ component ToolbarButton inherits IconButton {
     active: (root.kind == "playlist" && (root.sidebar == "playlist" || root.sidebar == "chapters" || root.sidebar == "lyrics"))
         || (root.kind == "settings" && (root.sidebar == "video" || root.sidebar == "audio"))
         || (root.kind == "subtitles" && root.sidebar == "subtitles");
+    hover-background: true;
+    background: root.active ? Theme.accent-soft : self.has-hover && self.enabled ? (self.pressed ? Theme.pressed : Theme.hover) : transparent;
     icon-size: 17px;
     width: 24px;
 }
@@ -52,11 +54,20 @@ export component ControlBar inherits Rectangle {
     width: 460px;
     height: 74px;
     border-radius: Theme.osc-radius;
-    background: Theme.osc-background;
+    background: @linear-gradient(180deg, Theme.osc-top 0%, Theme.osc-background 100%);
     border-width: 1px;
     border-color: Theme.osc-border;
-    drop-shadow-blur: 24px;
-    drop-shadow-color: #00000059;
+    drop-shadow-blur: 28px;
+    drop-shadow-color: #00000080;
+
+    // Subtle top specular highlight along the capsule's upper edge.
+    Rectangle {
+        x: Theme.osc-radius;
+        y: 1px;
+        width: max(0px, parent.width - 2 * Theme.osc-radius);
+        height: 1px;
+        background: Theme.osc-specular;
+    }
 
     // Background: dragging it moves the bar, as in IINA.
     TouchArea {
@@ -117,10 +128,14 @@ export component ControlBar inherits Rectangle {
         IconButton {
             x: (parent.width - self.width) / 2;
             y: 0;
-            width: 40px;
+            width: 36px;
             height: 36px;
+            border-radius: 18px;
+            background: Playback.has-media ? (self.pressed ? #ffffff30 : self.has-hover ? #ffffff28 : #ffffff1c) : transparent;
+            border-width: Playback.has-media ? 1px : 0px;
+            border-color: #ffffff26;
             icon: Playback.paused ? @image-url("icons/play.svg") : @image-url("icons/pause.svg");
-            icon-size: 26px;
+            icon-size: 20px;
             enabled: Playback.has-media;
             tooltip: Playback.paused ? "Play" : "Pause";
             clicked => {
@@ -339,7 +354,7 @@ export component SkipButton inherits Rectangle {
     width: layout.preferred-width;
     height: 36px;
     border-radius: Theme.panel-radius;
-    background: touch.pressed ? #3a3a3cf2 : touch.has-hover ? #2e2e30f0 : Theme.osc-background;
+    background: touch.pressed ? #2b3038f2 : touch.has-hover ? #22262df0 : Theme.osc-background;
     border-width: scope.has-focus ? 2px : 1px;
     border-color: scope.has-focus ? Theme.accent : Theme.osc-border;
     drop-shadow-blur: 12px;
@@ -436,13 +451,32 @@ export component TitleBar inherits Rectangle {
     // The window shows something other than the welcome screen, which Home
     // goes to: the library, the YouTube section, or a file, which it stops.
     in property <bool> can-go-home;
+    // Over video, melts into the frame via a vertical gradient scrim rather
+    // than cutting a solid strip across the picture.
+    in property <bool> frameless;
     callback show-menu(length, length);
     callback toggle-maximized;
     callback minimize;
     callback close;
 
     height: Theme.titlebar-height;
-    background: Theme.titlebar-background;
+    background: root.frameless ? transparent : Theme.titlebar-background;
+
+    if root.frameless: Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: 52px;
+        background: @linear-gradient(180deg, #000000b3 0%, #00000040 62%, #00000000 100%);
+    }
+
+    if !root.frameless: Rectangle {
+        x: 0;
+        y: parent.height - 1px;
+        width: parent.width;
+        height: 1px;
+        background: Theme.panel-divider;
+    }
 
     WindowMoveArea {
         TouchArea {
@@ -469,7 +503,7 @@ export component TitleBar inherits Rectangle {
             Image {
                 source: @image-url("icons/file-play.svg");
                 width: 15px;
-                colorize: #8cb4ff;
+                colorize: Theme.playing;
                 visible: Playback.has-media;
             }
 
