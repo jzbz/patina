@@ -126,6 +126,10 @@ pub fn kill_group(child: &mut std::process::Child) {
 /// Finds a program as a shell would: a path as it is, a bare name on the
 /// `PATH`. On Windows `.exe` is added to a name without it.
 pub fn find_program(name: &str) -> Option<PathBuf> {
+    find_program_in(name, std::env::var_os("PATH").as_deref())
+}
+
+fn find_program_in(name: &str, paths: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
     let name = if cfg!(windows) && !name.to_ascii_lowercase().ends_with(".exe") {
         format!("{name}.exe")
     } else {
@@ -133,12 +137,26 @@ pub fn find_program(name: &str) -> Option<PathBuf> {
     };
     let path = Path::new(&name);
     if path.components().count() > 1 {
-        return path.is_file().then(|| path.to_path_buf());
+        return is_executable(path).then(|| path.to_path_buf());
     }
-    let paths = std::env::var_os("PATH")?;
-    std::env::split_paths(&paths)
+    let paths = paths?;
+    std::env::split_paths(paths)
+        .filter(|dir| !dir.as_os_str().is_empty() && dir.is_absolute())
         .map(|dir| dir.join(path))
-        .find(|candidate| candidate.is_file())
+        .find(|candidate| is_executable(candidate))
+}
+
+fn is_executable(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path)
+            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        path.is_file()
+    }
 }
 
 /// A program the macOS or Windows package carries for Patina: `yt-dlp` or
@@ -631,5 +649,53 @@ mod tests {
             super::file_uri(std::path::Path::new("/a b/c#1.mkv")),
             "file:///a%20b/c%231.mkv"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn find_program_skips_empty_relative_path_entries_and_non_executables() {
+        use std::ffi::OsStr;
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("patina-find-program-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let nonexec_dir = root.join("nonexec");
+        let exec_dir = root.join("exec");
+        std::fs::create_dir_all(&nonexec_dir).unwrap();
+        std::fs::create_dir_all(&exec_dir).unwrap();
+
+        let nonexec_bin = nonexec_dir.join("mytool");
+        std::fs::write(&nonexec_bin, b"#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&nonexec_bin, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        let exec_bin = exec_dir.join("mytool");
+        std::fs::write(&exec_bin, b"#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&exec_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let path_env = std::env::join_paths([
+            std::path::PathBuf::new(),
+            std::path::PathBuf::from("."),
+            nonexec_dir.clone(),
+            exec_dir.clone(),
+        ])
+        .unwrap();
+        assert_eq!(
+            super::find_program_in("mytool", Some(&path_env)),
+            Some(exec_bin.clone())
+        );
+        // Leading/trailing empty entries alone never resolve relative binaries.
+        assert_eq!(
+            super::find_program_in("Cargo.toml", Some(OsStr::new("::"))),
+            None
+        );
+        // Explicit path still requires execute bit.
+        assert_eq!(
+            super::find_program_in(nonexec_bin.to_str().unwrap(), None),
+            None
+        );
+        assert_eq!(
+            super::find_program_in(exec_bin.to_str().unwrap(), None),
+            Some(exec_bin)
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
