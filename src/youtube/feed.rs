@@ -32,6 +32,9 @@ const BLOCKED_PAUSE_SECS: i64 = 60 * 60;
 /// How many videos are kept per channel. A channel can't then fill the file,
 /// and the newest stay.
 const KEEP_PER_CHANNEL: usize = 200;
+/// How many newest non-Short videos per channel yt-dlp's flat listing checks
+/// for missing lengths (matches `ytdlp::LISTING_ITEMS`).
+const ENRICH_TOP: usize = 30;
 const SCHEMA: u64 = 1;
 /// How much longer a run of bad answers has to be once the first source has
 /// shown that it works.
@@ -143,6 +146,19 @@ pub fn build(
     let left = ask_first(&channels, first, limits, cancel, report);
     if !cancel.cancelled() {
         ask_second(&left, second, limits, cancel, report);
+    }
+}
+
+/// Asks `source` about `channels` in batches, respecting `limits` and `cancel`.
+pub fn ask_batches(
+    channels: &[ChannelId],
+    source: &dyn Source,
+    limits: Limits,
+    cancel: &Cancel,
+    report: &(dyn Fn(Outcome) + Sync),
+) {
+    if !cancel.cancelled() {
+        ask_second(channels, source, limits, cancel, report);
     }
 }
 
@@ -319,6 +335,10 @@ pub struct ChannelState {
     /// back, and the user decides. Nothing else can set this.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub gone: bool,
+    /// When a listing carrying video lengths (yt-dlp) last answered for this
+    /// channel, so RSS-only uploads newer than this can be backfilled once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enriched_at: Option<i64>,
 }
 
 /// A video in the feed.
@@ -499,6 +519,9 @@ impl SavedFeed {
                 state.failure = None;
                 state.detail.clear();
                 state.gone = false;
+                if listing.videos.iter().any(|video| video.duration.is_some()) {
+                    state.enriched_at = Some(now);
+                }
                 self.merge(&outcome.channel, listing.videos, now);
                 listing.channel
             }
@@ -512,6 +535,59 @@ impl SavedFeed {
                 None
             }
         }
+    }
+
+    /// Takes in a background yt-dlp listing meant to fill in lengths and live
+    /// status that RSS leaves out. A failure leaves the channel's RSS state
+    /// untouched (only noting a block).
+    pub fn apply_enrichment(&mut self, outcome: Outcome, now: i64) -> Option<ChannelInfo> {
+        match outcome.result {
+            Ok(listing) => {
+                let state = self.channels.entry(outcome.channel.clone()).or_default();
+                state.enriched_at = Some(now);
+                self.merge(&outcome.channel, listing.videos, now);
+                listing.channel
+            }
+            Err(error) => {
+                if error.kind == Failure::Blocked {
+                    self.blocked_at = Some(now);
+                }
+                None
+            }
+        }
+    }
+
+    /// Subscribed channels whose recent non-Short feed videos still lack
+    /// lengths (arrived via RSS since the channel was last enriched by yt-dlp).
+    pub fn to_enrich(&self, channels: &[ChannelId], now: i64) -> Vec<ChannelId> {
+        if self.is_blocked(now) {
+            return Vec::new();
+        }
+        let mut by_channel: BTreeMap<&ChannelId, Vec<&FeedVideo>> = BTreeMap::new();
+        for row in self.videos.values() {
+            if row.video.shorts == Some(true) {
+                continue;
+            }
+            if let Some(channel) = row.video.channel_id.as_ref() {
+                by_channel.entry(channel).or_default().push(row);
+            }
+        }
+        channels
+            .iter()
+            .filter(|channel| {
+                let Some(rows) = by_channel.get_mut(*channel) else {
+                    return false;
+                };
+                let enriched_at = self.channels.get(*channel).and_then(|s| s.enriched_at);
+                rows.sort_by(|a, b| newest_first(a, b));
+                rows.iter().take(ENRICH_TOP).any(|row| {
+                    row.video.duration.is_none()
+                        && row.video.live.is_none()
+                        && enriched_at.is_none_or(|at| at > now || row.first_seen > at)
+                })
+            })
+            .cloned()
+            .collect()
     }
 
     /// Adds a channel's videos, losing nothing known of those already here. A
@@ -1458,5 +1534,106 @@ mod tests {
         let feed = SavedFeed::read(text).unwrap();
         assert_eq!(feed.videos.len(), 1);
         assert_eq!(feed.channels.len(), 1);
+    }
+
+    #[test]
+    fn to_enrich_picks_only_channels_with_new_non_short_videos_missing_duration() {
+        let mut feed = SavedFeed::default();
+        let c0 = channel(0);
+        let c1 = channel(1);
+        let c2 = channel(2);
+        // Channel 0 gets an RSS non-Short video (no duration).
+        feed.apply(
+            Outcome {
+                channel: c0.clone(),
+                result: Ok(listing(vec![Video {
+                    published: Some(Published {
+                        at: 100,
+                        exact: true,
+                    }),
+                    ..video("vid0")
+                }])),
+            },
+            100,
+        );
+        // Channel 1 gets only a Short (no duration).
+        feed.apply(
+            Outcome {
+                channel: c1.clone(),
+                result: Ok(listing(vec![Video {
+                    shorts: Some(true),
+                    ..video("vid1")
+                }])),
+            },
+            100,
+        );
+        // Channel 2 already has a duration from yt-dlp.
+        feed.apply(
+            Outcome {
+                channel: c2.clone(),
+                result: Ok(listing(vec![Video {
+                    duration: Some(321),
+                    ..video("vid2")
+                }])),
+            },
+            100,
+        );
+        let all = [c0.clone(), c1.clone(), c2.clone()];
+        assert_eq!(feed.to_enrich(&all, 105), std::slice::from_ref(&c0));
+
+        // A failed enrichment leaves RSS state intact.
+        feed.apply_enrichment(
+            Outcome {
+                channel: c0.clone(),
+                result: Err(Error::new(Failure::Timeout, "slow")),
+            },
+            106,
+        );
+        assert_eq!(feed.state(&c0).unwrap().failure, None);
+        assert_eq!(feed.state(&c0).unwrap().last_ok, Some(100));
+        assert_eq!(feed.to_enrich(&all, 107), std::slice::from_ref(&c0));
+
+        // Successful enrichment fills duration, preserves exact RSS date, and
+        // stamps enriched_at so it is not re-queried until a newer upload arrives.
+        feed.apply_enrichment(
+            Outcome {
+                channel: c0.clone(),
+                result: Ok(listing(vec![Video {
+                    published: Some(Published {
+                        at: 90,
+                        exact: false,
+                    }),
+                    duration: Some(654),
+                    ..video("vid0")
+                }])),
+            },
+            110,
+        );
+        let enriched = feed.video(&video_id("vid0")).unwrap();
+        assert_eq!(enriched.duration, Some(654));
+        assert_eq!(
+            enriched.published,
+            Some(Published {
+                at: 100,
+                exact: true
+            })
+        );
+        assert!(feed.to_enrich(&all, 120).is_empty());
+
+        // A brand-new RSS video later triggers enrichment once more.
+        feed.apply(
+            Outcome {
+                channel: c0.clone(),
+                result: Ok(listing(vec![Video {
+                    published: Some(Published {
+                        at: 200,
+                        exact: true,
+                    }),
+                    ..video("vid3")
+                }])),
+            },
+            200,
+        );
+        assert_eq!(feed.to_enrich(&all, 205), std::slice::from_ref(&c0));
     }
 }

@@ -2116,7 +2116,7 @@ impl Listener for YouTubeController {
             return;
         }
         match change {
-            Change::Refreshing { .. } => self.update_soon(),
+            Change::Refreshing { .. } | Change::Feed => self.update_soon(),
             Change::RefreshStarted | Change::RefreshFinished => {
                 self.update_timer.stop();
                 self.fill(Fill::InPlace);

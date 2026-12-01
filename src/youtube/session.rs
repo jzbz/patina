@@ -66,6 +66,8 @@ pub enum Change {
         total: usize,
     },
     RefreshFinished,
+    /// Videos already in the feed gained details such as lengths.
+    Feed,
     /// The Shorts setting.
     ShowShorts,
     /// There is something new to tell the user (`Session::take_notices`).
@@ -172,6 +174,12 @@ pub struct Session {
     detail_gap: Cell<Duration>,
     /// While the feed is being fetched.
     refresh: RefCell<Option<Cancel>>,
+    /// The yt-dlp source built for the running refresh, reused for duration
+    /// enrichment when it ends so sources are built once per refresh.
+    refresh_second: RefCell<Option<Arc<dyn Source>>>,
+    /// While RSS-fetched feed channels are having their video lengths filled
+    /// in by yt-dlp.
+    enrich: RefCell<Option<Cancel>>,
     /// When what is being fetched is the update of every channel, when that
     /// began: it counts as a check only if it reaches its end.
     checking: Cell<Option<i64>>,
@@ -342,6 +350,8 @@ impl Session {
             limits: Cell::new(Limits::default()),
             detail_gap: Cell::new(DETAIL_GAP),
             refresh: RefCell::new(None),
+            refresh_second: RefCell::new(None),
+            enrich: RefCell::new(None),
             checking: Cell::new(None),
             resume: Cell::new(None),
             waiting: RefCell::new(Vec::new()),
@@ -627,6 +637,7 @@ impl Session {
     /// and any missing details are fetched behind them if due.
     pub fn section_opened(self: &Rc<Self>, prefs: &Preferences) {
         self.ask_what_is_due(prefs);
+        self.enrich_feed(prefs);
         self.fetch_details(prefs);
     }
 
@@ -718,6 +729,8 @@ impl Session {
             return;
         }
         let (first, second) = (self.sources)(prefs, &self.mpv_config);
+        let second: Arc<dyn Source> = Arc::from(second);
+        *self.refresh_second.borrow_mut() = Some(second.clone());
         *self.latest_prefs.borrow_mut() = Some(prefs.clone());
         let cancel = Cancel::default();
         *self.refresh.borrow_mut() = Some(cancel.clone());
@@ -807,6 +820,7 @@ impl Session {
             .borrow_mut()
             .take()
             .is_some_and(|cancel| cancel.cancelled());
+        let enrich_source = self.refresh_second.borrow_mut().take().filter(|_| !stopped);
         let check = self.checking.take().filter(|_| !stopped);
         // Taken before the return below, so that a section left meanwhile
         // drops it.
@@ -863,8 +877,86 @@ impl Session {
                 }
                 None => self.ask_what_is_due(&prefs),
             }
-        } else {
+        } else if !waiting.is_empty() {
             self.fetch_channels(&prefs, waiting, None);
+        } else {
+            self.enrich_feed_with(&prefs, enrich_source);
+        }
+    }
+
+    /// Backfills lengths (and live status) for subscribed channels whose recent
+    /// non-Short RSS uploads still lack them, using batched yt-dlp listings.
+    fn enrich_feed(self: &Rc<Self>, prefs: &Preferences) {
+        self.enrich_feed_with(prefs, None);
+    }
+
+    fn enrich_feed_with(self: &Rc<Self>, prefs: &Preferences, reuse: Option<Arc<dyn Source>>) {
+        if self.viewers.get() == 0
+            || self.closing.get()
+            || self.is_refreshing()
+            || self.enrich.borrow().is_some()
+        {
+            return;
+        }
+        let channels: Vec<ChannelId> = self
+            .store()
+            .channels()
+            .iter()
+            .map(|channel| channel.id.clone())
+            .collect();
+        let wanted = self.feed().to_enrich(&channels, now());
+        if wanted.is_empty() {
+            return;
+        }
+        let second: Arc<dyn Source> =
+            reuse.unwrap_or_else(|| Arc::from((self.sources)(prefs, &self.mpv_config).1));
+        let cancel = Cancel::default();
+        *self.enrich.borrow_mut() = Some(cancel.clone());
+        let limits = self.limits.get();
+        let answered = Rc::downgrade(self);
+        let finished = Rc::downgrade(self);
+        streaming(
+            "youtube-enrich",
+            move |send| {
+                feed::ask_batches(&wanted, &*second, limits, &cancel, &|outcome| {
+                    send(outcome);
+                });
+            },
+            move |outcome: Outcome| {
+                if let Some(session) = answered.upgrade() {
+                    session.took_enrichment(outcome);
+                }
+            },
+            move || {
+                if let Some(session) = finished.upgrade() {
+                    session.enrich_finished();
+                }
+            },
+        );
+    }
+
+    fn took_enrichment(&self, outcome: Outcome) {
+        let ok = outcome.result.is_ok();
+        let said = self.feed().apply_enrichment(outcome, now());
+        if ok {
+            self.feed_changed.set(true);
+            if let Some(info) = said
+                && self.store().update_channel(&info)
+            {
+                self.channels_changed.set(true);
+            }
+            if self.saved_at.get().elapsed() >= self.save_every.get() {
+                self.save_progress();
+            }
+            self.notify(Change::Feed);
+        }
+    }
+
+    fn enrich_finished(&self) {
+        *self.enrich.borrow_mut() = None;
+        self.save_progress();
+        if self.viewers.get() > 0 && !self.closing.get() {
+            self.notify(Change::Feed);
         }
     }
 
@@ -872,6 +964,9 @@ impl Session {
     /// is kept, and the rest is asked for the next time it opens.
     pub fn cancel(&self) {
         if let Some(cancel) = &*self.refresh.borrow() {
+            cancel.cancel();
+        }
+        if let Some(cancel) = &*self.enrich.borrow() {
             cancel.cancel();
         }
         self.waiting.borrow_mut().clear();
@@ -1531,10 +1626,14 @@ impl Session {
         Ytdlp::from_prefs(prefs, &self.mpv_config).map(|_| ())
     }
 
-    /// A video has started playing from the section: saved videos' details,
-    /// which count against the same limit on a guest, wait until it is over.
+    /// A video has started playing from the section: saved videos' details and
+    /// background feed enrichment, which count against the same limit on a
+    /// guest, wait until it is over.
     pub fn playing_started(&self) {
         self.stop_details();
+        if let Some(cancel) = &*self.enrich.borrow() {
+            cancel.cancel();
+        }
     }
 
     /// Searches, on Enter and never while typing: this is a process and several
@@ -1895,6 +1994,92 @@ mod tests {
         // It is there next time.
         let again = working(&folder);
         assert_eq!(again.channels().len(), 1);
+    }
+
+    #[test]
+    fn opening_enriches_rss_videos_with_durations_from_second_source_once() {
+        use super::super::Published;
+        struct Fixed {
+            video: Video,
+            calls: Arc<AtomicUsize>,
+        }
+        impl Source for Fixed {
+            fn workers(&self) -> usize {
+                1
+            }
+            fn fetch(
+                &self,
+                channels: &[ChannelId],
+                _cancel: &Cancel,
+            ) -> Vec<Result<Listing, Error>> {
+                self.calls.fetch_add(1, Ordering::Relaxed);
+                channels
+                    .iter()
+                    .map(|channel| {
+                        Ok(Listing {
+                            channel: Some(ChannelInfo::new(channel.clone())),
+                            videos: vec![self.video.clone()],
+                        })
+                    })
+                    .collect()
+            }
+        }
+        let folder = Folder::new("enrich-feed");
+        let first_calls = Arc::new(AtomicUsize::new(0));
+        let second_calls = Arc::new(AtomicUsize::new(0));
+        let fc = first_calls.clone();
+        let sc = second_calls.clone();
+        let session = Session::with_sources(
+            &folder.paths(),
+            Box::new(move |_, _| {
+                (
+                    Box::new(Fixed {
+                        video: Video {
+                            published: Some(Published {
+                                at: 1_700_000_000,
+                                exact: true,
+                            }),
+                            ..Video::new(video_id("abcdefghijk"))
+                        },
+                        calls: fc.clone(),
+                    }),
+                    Box::new(Fixed {
+                        video: Video {
+                            published: Some(Published {
+                                at: 1_699_990_000,
+                                exact: false,
+                            }),
+                            duration: Some(420),
+                            ..Video::new(video_id("abcdefghijk"))
+                        },
+                        calls: sc.clone(),
+                    }),
+                )
+            }),
+        );
+        session.limits.set(Limits {
+            batch_gap: Duration::ZERO,
+            ..Default::default()
+        });
+        let prefs = Preferences::default();
+        session.entered();
+        session.subscribe(&prefs, info(A));
+        let videos = session.feed_videos();
+        assert_eq!(videos.len(), 1);
+        assert_eq!(videos[0].duration, Some(420));
+        assert_eq!(
+            videos[0].published,
+            Some(Published {
+                at: 1_700_000_000,
+                exact: true
+            })
+        );
+        assert_eq!(first_calls.load(Ordering::Relaxed), 1);
+        assert_eq!(second_calls.load(Ordering::Relaxed), 1);
+
+        // Opening again does not re-query yt-dlp once enriched.
+        session.section_opened(&prefs);
+        assert_eq!(second_calls.load(Ordering::Relaxed), 1);
     }
 
     #[test]
