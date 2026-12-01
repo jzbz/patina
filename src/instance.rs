@@ -1188,11 +1188,13 @@ fn private_dir() -> Result<PathBuf, String> {
     let runtime = std::env::var_os("XDG_RUNTIME_DIR")
         .filter(|dir| !dir.is_empty() && cfg!(not(target_os = "macos")))
         .map(PathBuf::from);
-    let dir = match (runtime, std::env::var_os("FLATPAK_ID")) {
-        (Some(runtime), Some(app)) => runtime.join("app").join(app).join("patina"),
-        (Some(runtime), None) => runtime.join("patina"),
-        (None, _) => std::env::temp_dir().join(format!("patina-{uid}")),
-    };
+    let dir = private_dir_path(
+        runtime.as_deref(),
+        crate::platform::flatpak(),
+        std::env::var_os("FLATPAK_ID").as_deref(),
+        &std::env::temp_dir(),
+        uid,
+    );
     if let Err(error) = std::fs::DirBuilder::new().mode(0o700).create(&dir)
         && error.kind() != std::io::ErrorKind::AlreadyExists
     {
@@ -1205,6 +1207,28 @@ fn private_dir() -> Result<PathBuf, String> {
         return Err(format!("{} is not private to this user", dir.display()));
     }
     Ok(dir)
+}
+
+#[cfg(unix)]
+fn private_dir_path(
+    runtime: Option<&Path>,
+    in_flatpak: bool,
+    flatpak_id: Option<&std::ffi::OsStr>,
+    temp_dir: &Path,
+    uid: u32,
+) -> PathBuf {
+    let valid_app = |id: &std::ffi::OsStr| {
+        let mut components = Path::new(id).components();
+        matches!(
+            (components.next(), components.next()),
+            (Some(std::path::Component::Normal(_)), None)
+        )
+    };
+    match (runtime, in_flatpak, flatpak_id.filter(|id| valid_app(id))) {
+        (Some(runtime), true, Some(app)) => runtime.join("app").join(app).join("patina"),
+        (Some(runtime), _, _) => runtime.join("patina"),
+        (None, _, _) => temp_dir.join(format!("patina-{uid}")),
+    }
 }
 
 /// On Windows, the user's local application data, which other users can't
@@ -1550,5 +1574,43 @@ mod tests {
         std::fs::create_dir(&settings).unwrap();
         assert_eq!(before, key(&settings));
         assert_eq!(key(&settings), key(&real.join("patina")));
+    }
+
+    #[test]
+    fn flatpak_id_only_applies_inside_sandbox_and_must_be_single_segment() {
+        use std::ffi::OsStr;
+        let runtime = Path::new("/run/user/1000");
+        let tmp = Path::new("/tmp");
+        assert_eq!(
+            private_dir_path(
+                Some(runtime),
+                false,
+                Some(OsStr::new("org.other.App")),
+                tmp,
+                1000
+            ),
+            PathBuf::from("/run/user/1000/patina")
+        );
+        assert_eq!(
+            private_dir_path(
+                Some(runtime),
+                true,
+                Some(OsStr::new("bz.jz.Patina")),
+                tmp,
+                1000
+            ),
+            PathBuf::from("/run/user/1000/app/bz.jz.Patina/patina")
+        );
+        for bad in ["", "..", ".", "a/b", "/abs"] {
+            assert_eq!(
+                private_dir_path(Some(runtime), true, Some(OsStr::new(bad)), tmp, 1000),
+                PathBuf::from("/run/user/1000/patina"),
+                "bad FLATPAK_ID {bad:?} must be ignored"
+            );
+        }
+        assert_eq!(
+            private_dir_path(None, true, Some(OsStr::new("bz.jz.Patina")), tmp, 1000),
+            PathBuf::from("/tmp/patina-1000")
+        );
     }
 }
