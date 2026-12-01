@@ -2079,14 +2079,28 @@ mod tests {
 
     #[test]
     fn open_uri_source_allows_only_absolute_file_uris_and_safe_streams() {
-        assert_eq!(
-            super::open_uri_source("file:///home/user/video%201.mkv"),
-            Some("/home/user/video 1.mkv".into())
-        );
-        assert_eq!(
-            super::open_uri_source("file://localhost/home/user/video.mkv"),
-            Some("/home/user/video.mkv".into())
-        );
+        #[cfg(not(windows))]
+        {
+            assert_eq!(
+                super::open_uri_source("file:///home/user/video%201.mkv"),
+                Some("/home/user/video 1.mkv".into())
+            );
+            assert_eq!(
+                super::open_uri_source("file://localhost/home/user/video.mkv"),
+                Some("/home/user/video.mkv".into())
+            );
+        }
+        #[cfg(windows)]
+        {
+            assert_eq!(
+                super::open_uri_source("file:///C:/Users/user/video%201.mkv"),
+                Some(r"C:\Users\user\video 1.mkv".into())
+            );
+            assert_eq!(
+                super::open_uri_source("file://localhost/C:/Users/user/video.mkv"),
+                Some(r"C:\Users\user\video.mkv".into())
+            );
+        }
         assert_eq!(
             super::open_uri_source("https://example.com/live.m3u8"),
             Some("https://example.com/live.m3u8".into())
