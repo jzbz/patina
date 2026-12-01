@@ -8,6 +8,7 @@ component ToolbarButton inherits IconButton {
     in property <string> sidebar;
     icon: root.kind == "pip" ? @image-url("icons/picture-in-picture-2.svg")
         : root.kind == "playlist" ? @image-url("icons/list-video.svg")
+        : root.kind == "media-info" ? @image-url("icons/info.svg")
         : root.kind == "settings" ? @image-url("icons/sliders-horizontal.svg")
         : root.kind == "fullscreen" ? (root.fullscreen ? @image-url("icons/minimize.svg") : @image-url("icons/maximize.svg"))
         : root.kind == "music" ? @image-url("icons/music.svg")
@@ -17,6 +18,7 @@ component ToolbarButton inherits IconButton {
         : @image-url("icons/ellipsis.svg");
     tooltip: root.kind == "pip" ? "Picture in Picture"
         : root.kind == "playlist" ? "Playlist"
+        : root.kind == "media-info" ? "Media Info"
         : root.kind == "settings" ? "Quick Settings"
         : root.kind == "fullscreen" ? "Fullscreen"
         : root.kind == "music" ? "Music Mode"

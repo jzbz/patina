@@ -2665,6 +2665,7 @@ impl PlayerController {
             "toolbar" => match argument {
                 "pip" => self.toggle_pip(),
                 "playlist" => self.window.invoke_toggle_sidebar("playlist".into()),
+                "media-info" => self.app().open_media_info(),
                 "settings" => self.window.invoke_toggle_sidebar("settings".into()),
                 "subtitles" => self.window.invoke_toggle_sidebar("subtitles".into()),
                 "fullscreen" => self.run_action("toggle-fullscreen"),
@@ -8329,9 +8330,9 @@ mod tests {
         let title_bar = (1280.0 - 124.0 - 3.0 * 34.0 + 14.0, 2.0 + 14.0);
         // The controller is 460 wide at the bottom's middle, 24px up; its
         // toolbar ends 10px in and 8px down, in buttons 24px wide and 28px
-        // tall 2px apart, and Home leads it before the three by default.
+        // tall 2px apart, and Home leads it before the four by default.
         let controller = (
-            (1280.0 - 460.0) / 2.0 + 460.0 - 10.0 - (4.0 * 24.0 + 3.0 * 2.0) + 12.0,
+            (1280.0 - 460.0) / 2.0 + 460.0 - 10.0 - (5.0 * 24.0 + 4.0 * 2.0) + 12.0,
             720.0 - 24.0 - 74.0 + 8.0 + 14.0,
         );
 
@@ -8457,13 +8458,17 @@ mod tests {
             (1280.0 - 460.0) / 2.0 + 460.0 - 10.0 - 12.0,
             720.0 - 24.0 - 74.0 + 8.0 + 14.0,
         );
-        let last_button = || {
-            hover(&window, x, y);
+        let button_at = |from_end: f32| {
+            let bx = x - 26.0 * from_end;
+            hover(&window, bx, y);
             actions.borrow_mut().clear();
-            click(&window, x, y);
+            click(&window, bx, y);
             actions.borrow().clone()
         };
+        let last_button = || button_at(0.0);
         assert_eq!(last_button(), ["toolbar settings"], "a video");
+        assert_eq!(button_at(1.0), ["toolbar media-info"], "media info slot");
+        assert_eq!(button_at(2.0), ["toolbar playlist"], "playlist slot");
         playback.set_audio_only(true);
         assert_eq!(last_button(), ["toolbar music"], "audio");
         // Only once: the toolbar's own is where the preference put it.

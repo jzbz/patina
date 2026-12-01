@@ -304,7 +304,12 @@ impl Default for Preferences {
             window_size: "1".into(),
             always_on_top: false,
             osc_timeout: 2.5,
-            toolbar_buttons: vec!["pip".into(), "playlist".into(), "settings".into()],
+            toolbar_buttons: vec![
+                "pip".into(),
+                "playlist".into(),
+                "media-info".into(),
+                "settings".into(),
+            ],
             arrow_action: "speed".into(),
             show_chapter_marks: true,
             show_remaining_time: false,

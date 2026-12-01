@@ -431,6 +431,14 @@ pub const ITEMS: &[Item] = &[
     item(
         Interface,
         "On-screen controller",
+        "toolbar.media-info",
+        "Media info button",
+        "",
+        Switch,
+    ),
+    item(
+        Interface,
+        "On-screen controller",
         "toolbar.settings",
         "Quick settings button",
         "",
@@ -1337,6 +1345,7 @@ pub fn available(item: &Item) -> bool {
 pub const TOOLBAR: &[&str] = &[
     "pip",
     "playlist",
+    "media-info",
     "settings",
     "subtitles",
     "screenshot",

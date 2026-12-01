@@ -987,7 +987,7 @@ mod tests {
         let changed = with_value(&changed, "toolbar.pip", Value::Bool(false)).unwrap();
         assert_eq!(
             changed.toolbar_buttons,
-            ["playlist", "settings", "fullscreen"]
+            ["playlist", "media-info", "settings", "fullscreen"]
         );
         let json = serde_json::to_value(&changed).unwrap();
         assert_eq!(value_of(&json, &changed, "toolbar.pip"), Value::Bool(false));
