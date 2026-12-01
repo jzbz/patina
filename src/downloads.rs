@@ -20,7 +20,9 @@ use crate::app::App;
 use crate::jellyfin::api::{Client, Error as JellyfinError};
 use crate::jellyfin::download::{self as jellyfin, Failure, Meter, Progress, Speed, Stop};
 use crate::jellyfin::session::{Change, Listener};
-use crate::settings::{Preferences, read_ytdl_raw_options, ytdl_youtube_clients};
+use crate::settings::{
+    Preferences, read_ytdl_raw_options, read_ytdl_raw_options_entries, ytdl_youtube_clients,
+};
 use crate::youtube::{VideoId, ytdlp};
 use crate::{DownloadRow, DownloadsWindow};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
@@ -287,8 +289,11 @@ pub fn download_format(playing: Option<&str>, ffmpeg: &Ffmpeg) -> Option<String>
 /// way mpv's yt-dlp hook passes them.
 fn raw_options(raw: &str) -> Vec<String> {
     let mut args = Vec::new();
-    for (key, value) in read_ytdl_raw_options(raw) {
-        let value = value.trim();
+    for (key, value) in read_ytdl_raw_options_entries(raw) {
+        if key == "proxy" && value.is_none() {
+            continue;
+        }
+        let value = value.unwrap_or("").trim();
         args.push(format!("--{key}"));
         if !value.is_empty() || key == "proxy" {
             args.push(value.to_owned());

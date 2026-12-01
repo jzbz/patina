@@ -549,18 +549,19 @@ impl Preferences {
     }
 
     /// The proxy for what talks to YouTube: yt-dlp, whichever part of Patina
-    /// runs it, and the YouTube section's own requests. A `proxy` in the yt-dlp
-    /// options is the more particular wish and wins, an empty one meaning
-    /// direct; otherwise it is the HTTP proxy preference. None leaves the
-    /// system's proxy settings to apply.
+    /// runs it, and the YouTube section's own requests. A `proxy=` in the yt-dlp
+    /// options is the more particular wish and wins (last one wins, as in mpv
+    /// and yt-dlp), an empty `proxy=` meaning direct; otherwise it is the HTTP
+    /// proxy preference. None leaves the system's proxy settings to apply.
     ///
     /// mpv's hook passes yt-dlp only what is in its raw options, so without this
     /// a proxy set for privacy would cover the stream but not yt-dlp's requests.
     pub fn proxy(&self) -> Option<&str> {
-        let own = read_ytdl_raw_options(&self.ytdl_raw_options)
+        let own = read_ytdl_raw_options_detailed(&self.ytdl_raw_options)
+            .0
             .into_iter()
-            .find(|(key, _)| *key == "proxy")
-            .map(|(_, value)| value.trim());
+            .rfind(|(key, value)| *key == "proxy" && value.is_some())
+            .and_then(|(_, value)| value.map(str::trim));
         own.or(Some(self.http_proxy.trim()).filter(|proxy| !proxy.is_empty()))
     }
 
@@ -583,20 +584,42 @@ impl Preferences {
     /// own. The address is given with its length, as mpv reads that form
     /// whatever the address holds, a comma or a quote among them.
     pub fn ytdl_raw_options_with_proxy(&self, own: &str) -> String {
-        let has_own = read_ytdl_raw_options(own)
+        let trimmed = own.trim_end().trim_end_matches(',');
+        let (entries, usable) = read_ytdl_raw_options_detailed(trimmed);
+        let has_own = entries
             .iter()
-            .any(|(key, _)| *key == "proxy");
+            .any(|(key, value)| *key == "proxy" && value.is_some());
         let proxy = self.http_proxy.trim();
         if has_own || proxy.is_empty() {
             return own.to_owned();
         }
-        let own = own.trim_end().trim_end_matches(',');
         let proxy = format!("proxy=%{}%{proxy}", proxy.len());
-        if own.is_empty() {
-            proxy
-        } else {
-            format!("{own},{proxy}")
+        if trimmed.is_empty() {
+            return proxy;
         }
+        if usable {
+            return format!("{trimmed},{proxy}");
+        }
+        // When `own` has malformed quoting (e.g. an incomplete `%N%`) or a bare
+        // `proxy` flag without `=`, re-encode each parsed option with explicit
+        // lengths so the appended `proxy` can never be swallowed or overridden.
+        let mut parts: Vec<String> = entries
+            .into_iter()
+            .filter(|(key, value)| !(*key == "proxy" && value.is_none()))
+            .map(|(key, value)| {
+                let key = if key.starts_with(['"', '[', '%']) || key.contains(['=', ',']) {
+                    format!("%{}%{key}", key.len())
+                } else {
+                    key.to_owned()
+                };
+                match value {
+                    Some(val) => format!("{key}=%{}%{val}", val.len()),
+                    None => format!("{key}="),
+                }
+            })
+            .collect();
+        parts.push(proxy);
+        parts.join(",")
     }
 
     /// Whether the program mpv's hook will run is youtube-dl, which it still
@@ -668,7 +691,7 @@ impl Preferences {
             ),
             ("cache-pause-initial", yes_no(self.cache_pause_initial)),
             ("cache-pause-wait", format!("{}", self.cache_pause_wait)),
-            ("http-proxy", self.http_proxy.clone()),
+            ("http-proxy", self.http_proxy.trim().to_owned()),
             ("rtsp-transport", self.rtsp_transport.clone()),
             ("ytdl", yes_no(self.ytdl)),
             ("ytdl-raw-options", self.ytdl_raw_options_for_mpv()),
@@ -814,6 +837,23 @@ pub fn read_ytdl_raw_options(raw: &str) -> Vec<(&str, &str)> {
     read_ytdl_raw_options_checked(raw).0
 }
 
+/// Like `read_ytdl_raw_options`, preserving whether `=` was present (`Some`)
+/// versus a bare flag without `=` (`None`).
+pub fn read_ytdl_raw_options_entries(raw: &str) -> Vec<(&str, Option<&str>)> {
+    read_ytdl_raw_options_detailed(raw).0
+}
+
+fn read_ytdl_raw_options_checked(raw: &str) -> (Vec<(&str, &str)>, bool) {
+    let (entries, usable) = read_ytdl_raw_options_detailed(raw);
+    (
+        entries
+            .into_iter()
+            .map(|(key, value)| (key, value.unwrap_or("")))
+            .collect(),
+        usable,
+    )
+}
+
 /// Those options, and whether mpv's hook can use the text as it is, when they
 /// are exactly what mpv reads. mpv reads a name up to the next `=`, past any
 /// comma, not knowing flags: a flag at the end makes it refuse the whole text,
@@ -821,7 +861,7 @@ pub fn read_ytdl_raw_options(raw: &str) -> Vec<(&str, &str)> {
 /// exits on, on every site. A name with a space in it or none at all does the
 /// same. So does a colon after the last value: mpv takes it, between options,
 /// but then nothing can be added behind it.
-fn read_ytdl_raw_options_checked(raw: &str) -> (Vec<(&str, &str)>, bool) {
+fn read_ytdl_raw_options_detailed(raw: &str) -> (Vec<(&str, Option<&str>)>, bool) {
     let mut options = Vec::new();
     let mut usable = true;
     let mut rest = raw;
@@ -831,11 +871,11 @@ fn read_ytdl_raw_options_checked(raw: &str) -> (Vec<(&str, &str)>, bool) {
         let value = match rest.strip_prefix('=') {
             Some(after) => {
                 rest = after;
-                ytdl_raw_option_part(&mut rest, &[','], &mut usable)
+                Some(ytdl_raw_option_part(&mut rest, &[','], &mut usable))
             }
             None => {
                 usable = false;
-                ""
+                None
             }
         };
         if let Some(after) = rest.strip_prefix(',') {
@@ -1853,5 +1893,49 @@ mod tests {
         let loaded: Preferences = load_json(&path);
         assert_eq!(loaded, prefs);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn proxy_handles_bare_flag_duplicates_malformed_raw_options_and_whitespace() {
+        // Bare `proxy` without `=` must not force direct connections.
+        let bare = prefs_with_proxy("proxy,retries=3", " http://p.example:8080 ");
+        assert_eq!(bare.proxy(), Some("http://p.example:8080"));
+        assert_eq!(prefs_with_proxy("proxy", "").proxy(), None);
+
+        // Duplicate `proxy=` entries use last-wins, matching mpv and yt-dlp.
+        let dup = prefs_with_proxy("proxy=,proxy=http://second:2", "http://fallback:1");
+        assert_eq!(dup.proxy(), Some("http://second:2"));
+        let dup_direct = prefs_with_proxy("proxy=http://first:1,proxy=", "http://fallback:1");
+        assert_eq!(dup_direct.proxy(), Some(""));
+
+        // Malformed `%N%` prefix in own options must not swallow the appended proxy.
+        let prefs = prefs_with_proxy("foo=%10%abc", "http://proxy.example:8080");
+        let with_proxy = prefs.ytdl_raw_options_with_proxy(&prefs.ytdl_raw_options);
+        assert_eq!(
+            read_ytdl_raw_options(&with_proxy)
+                .into_iter()
+                .rfind(|(key, _)| *key == "proxy")
+                .map(|(_, value)| value),
+            Some("http://proxy.example:8080")
+        );
+
+        // Bare `proxy` in own options must not swallow or override http_proxy in downloads.
+        let bare_with_proxy = bare.ytdl_raw_options_with_proxy(&bare.ytdl_raw_options);
+        assert_eq!(
+            read_ytdl_raw_options(&bare_with_proxy)
+                .into_iter()
+                .filter(|(key, _)| *key == "proxy")
+                .map(|(_, value)| value)
+                .collect::<Vec<_>>(),
+            vec!["http://p.example:8080"]
+        );
+
+        // mpv_options trims http-proxy.
+        let http_proxy = bare
+            .mpv_options()
+            .into_iter()
+            .find(|(key, _)| *key == "http-proxy")
+            .map(|(_, value)| value);
+        assert_eq!(http_proxy.as_deref(), Some("http://p.example:8080"));
     }
 }
