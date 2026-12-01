@@ -1109,7 +1109,7 @@ fn read_preferences(path: &Path) -> Preferences {
         }
         match serde_json::from_value(merged) {
             Ok(updated) => prefs = updated,
-            Err(_) => log::warn!("ignoring the setting {key} = {entry} in {}", path.display()),
+            Err(_) => log::warn!("ignoring invalid setting {key:?} in {}", path.display()),
         }
     }
     prefs
