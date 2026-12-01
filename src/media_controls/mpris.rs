@@ -238,7 +238,7 @@ impl Root {
     #[zbus(property)]
     fn supported_uri_schemes(&self) -> Vec<String> {
         [
-            "file", "http", "https", "ftp", "rtmp", "rtsp", "smb", "sftp", "dav", "mms",
+            "file", "http", "https", "ftp", "ftps", "rtmp", "rtmps", "rtsp", "rtsps", "mms",
         ]
         .map(String::from)
         .to_vec()
@@ -302,7 +302,11 @@ impl Player {
     }
 
     fn open_uri(&self, uri: &str) {
-        (self.handler)(Command::OpenUri(uri.to_owned()));
+        if crate::app::open_uri_source(uri).is_some() {
+            (self.handler)(Command::OpenUri(uri.to_owned()));
+        } else {
+            log::warn!("ignoring unsupported MPRIS OpenUri {uri:?}");
+        }
     }
 
     #[zbus(signal)]
@@ -508,5 +512,32 @@ mod tests {
         assert!(matches!(commands[0], Command::Pause));
         assert!(matches!(commands[1], Command::SetRate(r) if (r - 1.5).abs() < 1e-9));
         assert!(matches!(commands[2], Command::SetVolume(v) if (v - 0.75).abs() < 1e-9));
+    }
+
+    #[test]
+    fn open_uri_rejects_disallowed_schemes() {
+        use super::{Command, Player, Shared};
+        use std::sync::{Arc, Mutex};
+
+        let received: Arc<Mutex<Vec<Command>>> = Arc::new(Mutex::new(Vec::new()));
+        let seen = received.clone();
+        let player = Player {
+            handler: Arc::new(move |command| {
+                seen.lock().unwrap().push(command);
+            }),
+            shared: Arc::new(Mutex::new(Shared::default())),
+        };
+        for bad in [
+            "av://lavfi:sine",
+            "edl://x",
+            "srt://0.0.0.0:9000?mode=listener",
+            "jellyfin://s/i",
+            "/etc/passwd",
+        ] {
+            player.open_uri(bad);
+        }
+        assert!(received.lock().unwrap().is_empty());
+        player.open_uri("https://example.com/stream.m3u8");
+        assert_eq!(received.lock().unwrap().len(), 1);
     }
 }

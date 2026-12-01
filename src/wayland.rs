@@ -43,8 +43,20 @@ pub fn is_wayland(window: &slint::Window) -> bool {
         .unwrap_or(false)
 }
 
+const MAX_ACTIVATION_TOKEN: usize = 512;
+
+fn valid_activation_token(token: &str) -> bool {
+    !token.is_empty()
+        && token.len() <= MAX_ACTIVATION_TOKEN
+        && !token.bytes().any(|byte| byte < 0x20 || byte == 0x7f)
+}
+
 /// Activates `window` with `token`; does nothing off Wayland.
 pub fn activate(window: &slint::Window, token: &str) {
+    if !valid_activation_token(token) {
+        log::debug!("ignoring invalid Wayland activation token");
+        return;
+    }
     let handles = window
         .with_winit_window(|winit| {
             let display = winit.display_handle().ok()?.as_raw();
@@ -145,5 +157,22 @@ impl Dispatch<XdgActivationV1, ()> for State {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn activation_token_rejects_empty_oversized_and_control_bytes() {
+        assert!(valid_activation_token("xdg-activation-token-123"));
+        assert!(!valid_activation_token(""));
+        assert!(!valid_activation_token("bad\0token"));
+        assert!(!valid_activation_token("bad\ntoken"));
+        assert!(!valid_activation_token("bad\x7ftoken"));
+        assert!(!valid_activation_token(
+            &"a".repeat(MAX_ACTIVATION_TOKEN + 1)
+        ));
     }
 }

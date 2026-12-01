@@ -1449,7 +1449,11 @@ impl App {
         match command {
             media_controls::Command::Quit => self.quit(),
             media_controls::Command::OpenUri(uri) => {
-                self.open_sources(vec![uri], false);
+                if let Some(source) = open_uri_source(&uri) {
+                    self.open_sources(vec![source], false);
+                } else {
+                    log::warn!("ignoring unsupported URI from media controls: {uri:?}");
+                }
             }
             command => {
                 let target = self.media_target.borrow().upgrade();
@@ -1801,6 +1805,25 @@ impl App {
     }
 }
 
+/// Validates a URI received from external media controls (e.g. MPRIS OpenUri),
+/// allowing only absolute `file://` URIs and safe network streams (`scheme::is_stream`).
+pub(crate) fn open_uri_source(uri: &str) -> Option<String> {
+    if uri
+        .get(..7)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("file://"))
+    {
+        let normalized = format!("file://{}", &uri[7..]);
+        let path = crate::playlist::file_uri_path(&normalized)?;
+        if path.bytes().any(|byte| byte < 0x20 || byte == 0x7f)
+            || !std::path::Path::new(&path).is_absolute()
+        {
+            return None;
+        }
+        return Some(path);
+    }
+    crate::scheme::is_stream(uri).then(|| uri.to_owned())
+}
+
 /// Resolves key-binding set `name` inside `paths.input_conf_dir()`, rejecting
 /// path separators, `..`, `.`, NUL bytes, or empty names.
 pub fn binding_set_path(paths: &Paths, name: &str) -> Option<std::path::PathBuf> {
@@ -1976,5 +1999,34 @@ mod tests {
             super::binding_set_path(&paths, "Custom"),
             Some(paths.input_conf_dir().join("Custom.conf"))
         );
+    }
+
+    #[test]
+    fn open_uri_source_allows_only_absolute_file_uris_and_safe_streams() {
+        assert_eq!(
+            super::open_uri_source("file:///home/user/video%201.mkv"),
+            Some("/home/user/video 1.mkv".into())
+        );
+        assert_eq!(
+            super::open_uri_source("file://localhost/home/user/video.mkv"),
+            Some("/home/user/video.mkv".into())
+        );
+        assert_eq!(
+            super::open_uri_source("https://example.com/live.m3u8"),
+            Some("https://example.com/live.m3u8".into())
+        );
+        for bad in [
+            "/etc/passwd",
+            "file://evilhost/share/a.mkv",
+            "file:///tmp/a%00b",
+            "file:///tmp/a%0ab",
+            "av://lavfi:sine",
+            "edl://%2Fetc/passwd",
+            "srt://0.0.0.0:9000?mode=listener",
+            "jellyfin://srv/item",
+            "https://example.com/a\nb",
+        ] {
+            assert_eq!(super::open_uri_source(bad), None, "{bad}");
+        }
     }
 }

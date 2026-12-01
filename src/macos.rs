@@ -85,7 +85,13 @@ define_class!(
 
         #[unsafe(method(getURL:withReply:))]
         fn get_url(&self, event: &AnyObject, _reply: &AnyObject) {
-            open(direct_text(event).into_iter().collect());
+            let urls: Vec<String> = direct_text(event)
+                .into_iter()
+                .filter(|url| crate::scheme::is_link(url) || crate::scheme::is_stream(url))
+                .collect();
+            if !urls.is_empty() {
+                open(urls);
+            }
         }
     }
 );
