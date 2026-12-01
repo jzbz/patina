@@ -12,6 +12,10 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use url::{Host, Url};
+
+/// Maximum redirect hops followed for API requests or subtitle downloads.
+const MAX_REDIRECTS: usize = 5;
 
 /// What OpenSubtitles passwords are saved under in the system's store.
 pub const PASSWORD_SERVICE: &str = "Patina OpenSubtitles";
@@ -274,6 +278,7 @@ impl Client {
         }
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
+            .max_redirects(0)
             .timeout_global(Some(Duration::from_secs(30)))
             .user_agent(format!("Patina v{}", env!("CARGO_PKG_VERSION")))
             .build()
@@ -350,43 +355,97 @@ impl Client {
     ) -> Result<Reply, Error> {
         for attempt in 0..2 {
             self.wait_for_rate_limit();
-            let url = self.url(path);
-            let token = self.state().token.as_ref().map(|(token, _)| token.clone());
-            let result = match (method, body.clone()) {
-                ("POST", Some(body)) => {
-                    let mut request = self
-                        .agent
-                        .post(&url)
-                        .header("Api-Key", &self.key)
-                        .header("Accept", "application/json");
-                    if let Some(token) = &token {
-                        request = request.header("Authorization", format!("Bearer {token}"));
-                    }
-                    request.content_type("application/json").send(body)
-                }
-                ("DELETE", _) => {
-                    let mut request = self.agent.delete(&url).header("Api-Key", &self.key);
-                    if let Some(token) = &token {
-                        request = request.header("Authorization", format!("Bearer {token}"));
-                    }
-                    request.call()
-                }
-                _ => {
-                    let mut request = self
-                        .agent
-                        .get(&url)
-                        .header("Api-Key", &self.key)
-                        .header("Accept", "application/json");
-                    if let Some(token) = &token {
-                        request = request.header("Authorization", format!("Bearer {token}"));
-                    }
-                    for (name, value) in query {
-                        request = request.query_raw(*name, encode(value));
-                    }
-                    request.call()
-                }
+            let raw_url = if query.is_empty() {
+                self.url(path)
+            } else {
+                let encoded: String = query
+                    .iter()
+                    .map(|(name, value)| format!("{name}={}", encode(value)))
+                    .collect::<Vec<_>>()
+                    .join("&");
+                format!("{}?{encoded}", self.url(path))
             };
-            let mut response = result.map_err(|error| Error::Network(error.to_string()))?;
+            let initial =
+                Url::parse(&raw_url).map_err(|error| Error::Network(error.to_string()))?;
+            let token = self.state().token.as_ref().map(|(token, _)| token.clone());
+            let mut cur_method = method.to_owned();
+            let mut cur_url = initial.clone();
+            let mut cur_body = body.clone();
+            let mut authorized = true;
+            let mut response = None;
+            for _ in 0..=MAX_REDIRECTS {
+                let result = match (cur_method.as_str(), cur_body.clone()) {
+                    ("POST", Some(body)) => {
+                        let mut request = self
+                            .agent
+                            .post(cur_url.as_str())
+                            .header("Accept", "application/json");
+                        if authorized {
+                            request = request.header("Api-Key", &self.key);
+                            if let Some(token) = &token {
+                                request =
+                                    request.header("Authorization", format!("Bearer {token}"));
+                            }
+                        }
+                        request.content_type("application/json").send(body)
+                    }
+                    ("DELETE", _) => {
+                        let mut request = self.agent.delete(cur_url.as_str());
+                        if authorized {
+                            request = request.header("Api-Key", &self.key);
+                            if let Some(token) = &token {
+                                request =
+                                    request.header("Authorization", format!("Bearer {token}"));
+                            }
+                        }
+                        request.call()
+                    }
+                    _ => {
+                        let mut request = self
+                            .agent
+                            .get(cur_url.as_str())
+                            .header("Accept", "application/json");
+                        if authorized {
+                            request = request.header("Api-Key", &self.key);
+                            if let Some(token) = &token {
+                                request =
+                                    request.header("Authorization", format!("Bearer {token}"));
+                            }
+                        }
+                        request.call()
+                    }
+                };
+                let resp = result.map_err(|error| Error::Network(error.to_string()))?;
+                let status = resp.status().as_u16();
+                let location = resp
+                    .headers()
+                    .get("location")
+                    .and_then(|value| value.to_str().ok())
+                    .map(str::to_owned);
+                if let (301 | 302 | 303 | 307 | 308, Some(location)) = (status, location) {
+                    let next = cur_url
+                        .join(&location)
+                        .map_err(|error| Error::Network(format!("bad redirect ({error})")))?;
+                    if !matches!(next.scheme(), "http" | "https")
+                        || !next.username().is_empty()
+                        || next.password().is_some()
+                        || (cur_url.scheme() == "https" && next.scheme() == "http")
+                    {
+                        return Err(Error::Network("refused unsafe redirect".into()));
+                    }
+                    authorized = authorized && initial.origin() == next.origin();
+                    if matches!(status, 301..=303) && cur_method != "HEAD" {
+                        cur_method = "GET".into();
+                        cur_body = None;
+                    }
+                    cur_url = next;
+                    continue;
+                }
+                response = Some(resp);
+                break;
+            }
+            let mut response =
+                response.ok_or_else(|| Error::Network("too many redirects".into()))?;
             self.note_rate_limit(&response);
             let status = response.status().as_u16();
             let body = response
@@ -452,7 +511,7 @@ impl Client {
                 let signed_in: SignedIn = Self::parse(&reply)?;
                 let mut state = self.state();
                 state.token = Some((signed_in.token, Instant::now()));
-                state.base = signed_in.base_url.filter(|host| !host.trim().is_empty());
+                state.base = signed_in.base_url.as_deref().and_then(valid_base_host);
                 Ok(())
             }
             400 | 401 => {
@@ -589,11 +648,35 @@ impl Client {
             return Err(Self::failure(&reply));
         }
         let link: Link = Self::parse(&reply)?;
-        let mut response = self
-            .agent
-            .get(&link.link)
-            .call()
-            .map_err(|error| Error::Network(error.to_string()))?;
+        let production = self.api == API;
+        let mut cur_url = valid_download_url(&link.link, production)?;
+        let mut response = None;
+        for _ in 0..=MAX_REDIRECTS {
+            let resp = self
+                .agent
+                .get(cur_url.as_str())
+                .call()
+                .map_err(|error| Error::Network(error.to_string()))?;
+            let status = resp.status().as_u16();
+            let location = resp
+                .headers()
+                .get("location")
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_owned);
+            if let (301 | 302 | 303 | 307 | 308, Some(location)) = (status, location) {
+                let next = cur_url
+                    .join(&location)
+                    .map_err(|error| Error::Network(format!("bad redirect ({error})")))?;
+                if cur_url.scheme() == "https" && next.scheme() == "http" {
+                    return Err(Error::Network("refused unsafe redirect".into()));
+                }
+                cur_url = valid_download_url(next.as_str(), production)?;
+                continue;
+            }
+            response = Some(resp);
+            break;
+        }
+        let mut response = response.ok_or_else(|| Error::Network("too many redirects".into()))?;
         let status = response.status().as_u16();
         if status != 200 {
             return Err(Error::Server(
@@ -630,6 +713,78 @@ impl Client {
         }
         self.state().token = None;
     }
+}
+
+/// Validates a `base_url` host returned by OpenSubtitles sign-in: must be a
+/// plain hostname under `opensubtitles.com` with no userinfo, port, path, or
+/// query.
+fn valid_base_host(raw: &str) -> Option<String> {
+    let host = raw.trim().trim_end_matches('.');
+    if host.is_empty() {
+        return None;
+    }
+    let url = Url::parse(&format!("https://{host}/api/v1/")).ok()?;
+    if !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+        || url.path() != "/api/v1/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return None;
+    }
+    let parsed_host = url.host_str()?;
+    let lower = parsed_host.to_ascii_lowercase();
+    if lower != host.to_ascii_lowercase() {
+        return None;
+    }
+    (lower == "opensubtitles.com" || lower.ends_with(".opensubtitles.com")).then_some(lower)
+}
+
+/// Validates a subtitle download link returned by OpenSubtitles. In production
+/// mode (`self.api == API`), requires HTTPS and rejects loopback, link-local,
+/// and unspecified addresses.
+fn valid_download_url(raw: &str, production: bool) -> Result<Url, Error> {
+    let url = Url::parse(raw.trim())
+        .map_err(|_| Error::Network("invalid subtitle download link".into()))?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.host().is_none()
+    {
+        return Err(Error::Network(
+            "refused unsafe subtitle download link".into(),
+        ));
+    }
+    if production {
+        if url.scheme() != "https" {
+            return Err(Error::Network(
+                "refused non-HTTPS subtitle download link".into(),
+            ));
+        }
+        let blocked = match url.host() {
+            Some(Host::Domain(domain)) => {
+                let lower = domain.trim_end_matches('.').to_ascii_lowercase();
+                lower == "localhost" || lower.ends_with(".localhost")
+            }
+            Some(Host::Ipv4(ip)) => ip.is_loopback() || ip.is_link_local() || ip.is_unspecified(),
+            Some(Host::Ipv6(ip)) => {
+                ip.is_loopback()
+                    || ip.is_unspecified()
+                    || (ip.segments()[0] & 0xffc0) == 0xfe80
+                    || ip.to_ipv4_mapped().is_some_and(|v4| {
+                        v4.is_loopback() || v4.is_link_local() || v4.is_unspecified()
+                    })
+            }
+            None => true,
+        };
+        if blocked {
+            return Err(Error::Network(
+                "refused local or link-local subtitle download link".into(),
+            ));
+        }
+    }
+    Ok(url)
 }
 
 /// A query value the way OpenSubtitles asks for it, to avoid a redirect:
@@ -1035,5 +1190,90 @@ mod tests {
             "429 retry did not back off when state.renews was stale (elapsed {:?})",
             started.elapsed()
         );
+    }
+
+    #[test]
+    fn base_host_and_download_url_validation_reject_untrusted_targets() {
+        assert_eq!(
+            valid_base_host("vip-api.opensubtitles.com"),
+            Some("vip-api.opensubtitles.com".into())
+        );
+        assert_eq!(
+            valid_base_host("opensubtitles.com"),
+            Some("opensubtitles.com".into())
+        );
+        for bad in [
+            "",
+            "evil.example",
+            "opensubtitles.com.evil.example",
+            "user@api.opensubtitles.com",
+            "api.opensubtitles.com:8080",
+            "api.opensubtitles.com/evil",
+        ] {
+            assert_eq!(valid_base_host(bad), None, "{bad}");
+        }
+
+        assert!(valid_download_url("https://www.opensubtitles.com/file.srt", true).is_ok());
+        for bad in [
+            "http://www.opensubtitles.com/file.srt",
+            "https://127.0.0.1/file.srt",
+            "https://localhost/file.srt",
+            "https://sub.localhost/file.srt",
+            "https://169.254.169.254/latest",
+            "https://[::1]/file.srt",
+            "https://[fe80::1]/file.srt",
+            "https://user:pass@www.opensubtitles.com/file.srt",
+            "file:///etc/passwd",
+        ] {
+            assert!(valid_download_url(bad, true).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn cross_origin_redirect_does_not_forward_api_key_or_token() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let target_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let target_addr = target_listener.local_addr().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let target_thread = std::thread::spawn(move || {
+            let (mut stream, _) = target_listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).unwrap();
+            tx.send(String::from_utf8_lossy(&buf[..n]).into_owned())
+                .unwrap();
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}");
+        });
+
+        let origin_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin_addr = origin_listener.local_addr().unwrap();
+        let redirect_to = format!("http://{target_addr}/final");
+        let origin_thread = std::thread::spawn(move || {
+            let (mut stream, _) = origin_listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            let resp = format!(
+                "HTTP/1.1 302 Found\r\nLocation: {redirect_to}\r\nContent-Length: 0\r\n\r\n"
+            );
+            let _ = stream.write_all(resp.as_bytes());
+        });
+
+        let api = format!("http://{origin_addr}");
+        let c = client(&api, None);
+        c.state().token = Some(("secret-jwt".into(), Instant::now()));
+        let reply = c.request("GET", "subtitles", &[], None).unwrap();
+        assert_eq!(reply.status, 200);
+        let received = rx.recv().unwrap().to_ascii_lowercase();
+        assert!(
+            !received.contains("api-key") && !received.contains("test-key"),
+            "cross-origin redirect leaked Api-Key: {received}"
+        );
+        assert!(
+            !received.contains("authorization") && !received.contains("secret-jwt"),
+            "cross-origin redirect leaked Authorization: {received}"
+        );
+        origin_thread.join().unwrap();
+        target_thread.join().unwrap();
     }
 }
