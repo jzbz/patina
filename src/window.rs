@@ -2702,8 +2702,8 @@ impl PlayerController {
                 crate::platform::open_path(&dir);
             }
             "reveal-file" => {
-                let path = self.state.borrow().path.clone();
-                if !path.is_empty() && !util::is_url(&path) {
+                let path = current_local_path(&self.state.borrow());
+                if let Some(path) = path {
                     crate::platform::reveal(std::path::Path::new(&path));
                 }
             }
@@ -2746,12 +2746,16 @@ impl PlayerController {
                 }
             }
             "playlist-add-subtitle" => {
-                if let [(_, entry)] = self.selected_entries().as_slice() {
+                if let [(_, entry)] = self.selected_entries().as_slice()
+                    && entry.is_local()
+                {
                     app.add_subtitles_dialog(self, &entry.filename);
                 }
             }
             "playlist-wrong-subtitle" => {
-                if let [(_, entry)] = self.selected_entries().as_slice() {
+                if let [(_, entry)] = self.selected_entries().as_slice()
+                    && entry.is_local()
+                {
                     self.toggle_wrong_subtitle(&entry.filename);
                 }
             }
@@ -4163,7 +4167,7 @@ impl PlayerController {
             return;
         }
         // Pasted, they open as the user's own.
-        let text = self.reopenable(&entries).join("\n");
+        let text = format_copied_playlist(&self.reopenable(&entries));
         self.app().set_clipboard_text(text);
         if cut {
             self.playlist_remove(&entries);
@@ -6435,6 +6439,27 @@ fn video_over(state: &PlaybackState, changed: &HashSet<Prop>, live: bool) -> boo
 /// Entry ids in playlist order, which the selection is kept by.
 fn playlist_order(state: &PlaybackState) -> Vec<i64> {
     state.playlist.iter().map(|entry| entry.id).collect()
+}
+
+/// The current playlist entry's path when it is a local file of the user's own
+/// (not a URL and not named by a network playlist).
+fn current_local_path(state: &PlaybackState) -> Option<String> {
+    usize::try_from(state.playlist_pos)
+        .ok()
+        .and_then(|index| state.playlist.get(index))
+        .filter(|entry| !entry.filename.is_empty() && entry.is_local())
+        .map(|entry| entry.filename.clone())
+}
+
+/// Joins reopenable playlist entries for clipboard copy, skipping any entry
+/// containing CR or LF so a single entry cannot smuggle extra lines into paste.
+fn format_copied_playlist(paths: &[String]) -> String {
+    paths
+        .iter()
+        .filter(|path| !path.contains(['\r', '\n']))
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// From the load hook, before mpv's yt-dlp hook: the yt-dlp format chosen
@@ -10153,5 +10178,36 @@ mod tests {
         assert!(is_subtitle("/a/b.SRT"));
         assert!(is_subtitle("movie.en.ass"));
         assert!(!is_subtitle("movie.mkv"));
+    }
+
+    #[test]
+    fn network_playlist_entries_are_not_local_and_copy_skips_newlines() {
+        let mut state = PlaybackState {
+            playlist_pos: 0,
+            playlist: vec![PlaylistEntry {
+                filename: r"\\evil\share\a.mkv".into(),
+                title: String::new(),
+                current: true,
+                id: 1,
+                playlist: "https://a/list.m3u".into(),
+                from_network: true,
+            }],
+            ..Default::default()
+        };
+        assert_eq!(current_local_path(&state), None);
+        state.playlist[0].from_network = false;
+        state.playlist[0].filename = "/home/video.mkv".into();
+        assert_eq!(
+            current_local_path(&state).as_deref(),
+            Some("/home/video.mkv")
+        );
+
+        let copied = format_copied_playlist(&[
+            "https://a/1.mp4".into(),
+            "https://a/2.mp4\n/etc/passwd".into(),
+            "https://a/3.mp4\r/etc/shadow".into(),
+            "/home/ok.mkv".into(),
+        ]);
+        assert_eq!(copied, "https://a/1.mp4\n/home/ok.mkv");
     }
 }
