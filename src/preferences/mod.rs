@@ -217,12 +217,7 @@ impl PreferencesController {
         });
         on!(on_reveal_binding_set, |this| {
             let name = this.app().prefs().key_bindings.clone();
-            if !name.is_empty() {
-                let path = this
-                    .app()
-                    .paths()
-                    .input_conf_dir()
-                    .join(format!("{name}.conf"));
+            if let Some(path) = crate::app::binding_set_path(this.app().paths(), &name) {
                 crate::platform::reveal(&path);
             }
         });
@@ -806,10 +801,10 @@ impl PreferencesController {
         let mut bindings = (*app.bindings()).clone();
         change(&mut bindings);
         let current = app.prefs().key_bindings.clone();
-        let name = if current.is_empty() {
-            self.new_set_name()
-        } else {
+        let name = if crate::app::binding_set_path(app.paths(), &current).is_some() {
             current
+        } else {
+            self.new_set_name()
         };
         if let Err(error) = app.save_binding_set(&name, &bindings) {
             log::warn!("could not save the key bindings: {error}");

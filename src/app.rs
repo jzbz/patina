@@ -372,9 +372,15 @@ impl App {
 
     /// Saves `bindings` as the user set `name` and makes it the active set.
     pub fn save_binding_set(&self, name: &str, bindings: &Bindings) -> std::io::Result<()> {
+        let path = binding_set_path(&self.paths, name).ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("invalid key-binding set name {name:?}"),
+            )
+        })?;
         let dir = self.paths.input_conf_dir();
         std::fs::create_dir_all(&dir)?;
-        std::fs::write(dir.join(format!("{name}.conf")), bindings.to_conf())?;
+        std::fs::write(&path, bindings.to_conf())?;
         if self.prefs().key_bindings == name {
             self.reload_bindings();
         } else {
@@ -384,7 +390,13 @@ impl App {
     }
 
     pub fn delete_binding_set(&self, name: &str) {
-        let path = self.paths.input_conf_dir().join(format!("{name}.conf"));
+        let Some(path) = binding_set_path(&self.paths, name) else {
+            log::warn!("ignoring invalid key-binding set name {name:?}");
+            if self.prefs().key_bindings == name {
+                self.update_prefs(|prefs| prefs.key_bindings.clear());
+            }
+            return;
+        };
         if let Err(error) = std::fs::remove_file(&path) {
             log::warn!("could not delete {}: {error}", path.display());
         }
@@ -1789,13 +1801,31 @@ impl App {
     }
 }
 
+/// Resolves key-binding set `name` inside `paths.input_conf_dir()`, rejecting
+/// path separators, `..`, `.`, NUL bytes, or empty names.
+pub fn binding_set_path(paths: &Paths, name: &str) -> Option<std::path::PathBuf> {
+    if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\', '\0']) {
+        return None;
+    }
+    let file = format!("{name}.conf");
+    let mut components = std::path::Path::new(&file).components();
+    matches!(
+        (components.next(), components.next()),
+        (Some(std::path::Component::Normal(_)), None)
+    )
+    .then(|| paths.input_conf_dir().join(file))
+}
+
 /// The text of key binding set `name`, or the defaults for the built-in set
 /// (or a set that can no longer be read).
 fn binding_conf(paths: &Paths, name: &str) -> String {
     if name.is_empty() {
         return crate::input::default_conf();
     }
-    let path = paths.input_conf_dir().join(format!("{name}.conf"));
+    let Some(path) = binding_set_path(paths, name) else {
+        log::warn!("ignoring invalid key-binding set {name:?}; using the default bindings");
+        return crate::input::default_conf();
+    };
     std::fs::read_to_string(&path).unwrap_or_else(|error| {
         log::warn!(
             "could not read {}: {error}; using the default bindings",
@@ -1919,6 +1949,32 @@ mod tests {
         assert_eq!(
             queue_target([("linked", false, true, 7), ("idle", true, false, 9)]),
             None
+        );
+    }
+
+    #[test]
+    fn binding_set_path_rejects_traversal_and_invalid_names() {
+        let paths = crate::settings::Paths::discover();
+        for bad in [
+            "",
+            ".",
+            "..",
+            "../mpv/mpv",
+            "..\\mpv\\mpv",
+            "a/b",
+            "a\\b",
+            "/etc/passwd",
+            "bad\0name",
+        ] {
+            assert_eq!(
+                super::binding_set_path(&paths, bad),
+                None,
+                "name {bad:?} must be rejected"
+            );
+        }
+        assert_eq!(
+            super::binding_set_path(&paths, "Custom"),
+            Some(paths.input_conf_dir().join("Custom.conf"))
         );
     }
 }
