@@ -297,6 +297,8 @@ pub struct Bindings {
 impl Bindings {
     pub fn parse(conf: &str) -> Self {
         let mut bindings = Self::default();
+        let mut slots: Vec<Option<KeyCombo>> = Vec::new();
+        let mut index_of: HashMap<KeyCombo, usize> = HashMap::new();
         for line in conf.lines() {
             let line = line.trim();
             let (patina, line) = match line
@@ -318,7 +320,9 @@ impl Bindings {
             let command = strip_comment(command).trim();
             if command.is_empty() || command == "ignore" {
                 bindings.map.remove(&combo);
-                bindings.order.retain(|existing| existing != &combo);
+                if let Some(slot) = index_of.remove(&combo) {
+                    slots[slot] = None;
+                }
                 continue;
             }
             let binding = if patina {
@@ -333,9 +337,12 @@ impl Bindings {
                 }
             };
             if bindings.map.insert(combo.clone(), binding).is_none() {
-                bindings.order.push(combo);
+                let slot = slots.len();
+                index_of.insert(combo.clone(), slot);
+                slots.push(Some(combo));
             }
         }
+        bindings.order = slots.into_iter().flatten().collect();
         bindings
     }
 
@@ -817,5 +824,24 @@ mod tests {
             0,
             "marker comments without following whitespace must not parse as bindings"
         );
+    }
+
+    #[test]
+    fn parse_preserves_order_across_overrides_and_ignores() {
+        let conf = "\
+a quit
+b cycle pause
+c stop
+b quit
+a ignore
+d ignore
+a cycle mute
+";
+        let bindings = Bindings::parse(conf);
+        let keys: Vec<String> = bindings
+            .iter()
+            .map(|(combo, _)| combo.conf_name())
+            .collect();
+        assert_eq!(keys, ["b", "c", "a"]);
     }
 }
