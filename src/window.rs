@@ -6530,6 +6530,8 @@ fn apply_section(mpv: &Mpv, path: &str, section: &SectionLoad) {
             mpv.set_property_secret("file-local-options/ytdl-raw-options", &section.options)
         {
             log::warn!("{error}");
+            set("stream-open-filename", "null://");
+            return;
         }
         if let Some(format) = &section.format {
             set("file-local-options/ytdl-format", format);

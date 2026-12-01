@@ -402,8 +402,8 @@ impl Mpv {
     /// terminal and to the log messages asked for (as `--verbose` asks for
     /// both); meanwhile its own messages go no further than info there.
     /// mpv's log file (`log-file`) records the debug level whatever the
-    /// levels say, so it gets the value all the same: what sets a secret
-    /// has to make sure no log file is being written first.
+    /// levels say, so it gets the value all the same: this refuses while a
+    /// log file is active, or if lowering the log levels fails.
     pub fn set_property_secret(&self, name: &str, value: &Secret) -> Result<()> {
         let cname = cstring(name)?;
         let hidden = || format!("setting {name} (the value is hidden)");
@@ -411,6 +411,22 @@ impl Mpv {
             .log_level
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match self.get_property("log-file") {
+            Ok(Node::None) => {}
+            Ok(Node::String(path)) if path.is_empty() => {}
+            Ok(_) => {
+                return Err(Error::new(
+                    -20,
+                    format!("refusing to set {name}: mpv log-file is active"),
+                ));
+            }
+            Err(error) => {
+                return Err(Error::new(
+                    error.code,
+                    format!("refusing to set {name}: could not read log-file"),
+                ));
+            }
+        }
         // A key-value list, which reads as a map and is set as a string.
         let terminal = match self.get_property("msg-level") {
             Ok(Node::Map(levels)) => levels
@@ -418,7 +434,19 @@ impl Mpv {
                 .filter_map(|(module, level)| Some(format!("{module}={}", level.as_str()?)))
                 .collect::<Vec<_>>()
                 .join(","),
-            _ => String::new(),
+            Ok(Node::None) => String::new(),
+            Ok(_) => {
+                return Err(Error::new(
+                    -20,
+                    format!("refusing to set {name}: unexpected msg-level value"),
+                ));
+            }
+            Err(error) => {
+                return Err(Error::new(
+                    error.code,
+                    format!("refusing to set {name}: could not read msg-level"),
+                ));
+            }
         };
         let quiet = if terminal.is_empty() {
             "cplayer=info".to_owned()
@@ -426,11 +454,19 @@ impl Mpv {
             format!("{terminal},cplayer=info")
         };
         let verbose = matches!(level.as_str(), "v" | "debug" | "trace");
-        if let Err(error) = self.set_property("msg-level", quiet.as_str()) {
-            log::debug!("{error}");
-        }
+        self.set_property("msg-level", quiet.as_str())
+            .map_err(|error| {
+                Error::new(
+                    error.code,
+                    format!("refusing to set {name}: could not quiet msg-level"),
+                )
+            })?;
         if verbose && let Err(error) = self.request_level("info") {
-            log::debug!("{error}");
+            let _ = self.set_property("msg-level", terminal.as_str());
+            return Err(Error::new(
+                error.code,
+                format!("refusing to set {name}: could not quiet log messages"),
+            ));
         }
         let code = with_raw_value(&value.0, |format, data| {
             // SAFETY: valid handle; `data` matches `format` and outlives the call.
@@ -938,6 +974,36 @@ mod tests {
             Node::Map(vec![("all".into(), Node::String("v".into()))]),
             "the terminal's levels are put back"
         );
+    }
+
+    #[test]
+    fn set_property_secret_refuses_when_log_file_is_active() {
+        let Some(mpv) = headless() else { return };
+        let dir =
+            std::env::temp_dir().join(format!("patina-mpv-secret-log-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let log_path = dir.join("mpv.log");
+        mpv.set_property("log-file", log_path.to_string_lossy().as_ref())
+            .unwrap();
+        let secret = Secret(Value::List(vec![
+            "Authorization: Token=\"s3cr3t99\"".into(),
+        ]));
+        let err = mpv
+            .set_property_secret("http-header-fields", &secret)
+            .unwrap_err();
+        assert!(err.context.contains("log-file"), "{err}");
+        assert!(!err.to_string().contains("s3cr3t99"), "{err}");
+        assert_eq!(
+            mpv.get_property("http-header-fields").unwrap(),
+            Node::Array(Vec::new())
+        );
+        mpv.set_property("log-file", "").unwrap();
+        mpv.set_property_secret("http-header-fields", &secret)
+            .unwrap();
+        let contents = std::fs::read_to_string(&log_path).unwrap_or_default();
+        assert!(!contents.contains("s3cr3t99"), "secret leaked to log-file");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
