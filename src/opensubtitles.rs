@@ -863,7 +863,7 @@ pub fn sign_out_shared() {
 fn local_time(utc: &str) -> String {
     match utc.parse::<jiff::Timestamp>() {
         Ok(time) => time
-            .to_zoned(jiff::tz::TimeZone::system())
+            .to_zoned_datetime(jiff::tz::TimeZone::system())
             .strftime("%H:%M")
             .to_string(),
         Err(_) => utc.to_owned(),

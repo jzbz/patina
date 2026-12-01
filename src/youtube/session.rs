@@ -1624,7 +1624,7 @@ impl Session {
         on_worker(
             "youtube-tool",
             move || {
-                let today = jiff::Zoned::now().date();
+                let today = jiff::ZonedDateTime::now().date();
                 match tool.and_then(|tool| tool.version(today, &Cancel::default())) {
                     Ok(version) => ToolState::Ready(version),
                     Err(error) => ToolState::Unusable(error),

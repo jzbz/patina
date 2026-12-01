@@ -147,6 +147,7 @@ export component TextButton inherits Rectangle {
         if root.icon.width > 0: Image {
             source: root.icon;
             width: 15px;
+            height: 15px;
             colorize: root.enabled ? Theme.text : Theme.disabled-text;
             y: (parent.height - self.height) / 2;
         }
@@ -446,6 +447,7 @@ export component SettingRow inherits HorizontalLayout {
     if root.icon.width > 0: Image {
         source: root.icon;
         width: 15px;
+        height: 15px;
         colorize: Theme.secondary-text;
         y: (parent.height - self.height) / 2;
     }

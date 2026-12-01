@@ -1,6 +1,6 @@
 //! The interface's typeface beyond the windows that name it.
 
-use slint::fontique_011::fontique::GenericFamily;
+use slint::fontique_012::fontique::GenericFamily;
 
 /// Puts `family`, the typeface every window names as its
 /// default-font-family (Theme.font-family), first among the sans-serif
@@ -15,7 +15,7 @@ use slint::fontique_011::fontique::GenericFamily;
 /// To be called once a window exists: creating one registers the font
 /// files compiled into Patina, and before that the family may be unknown.
 pub fn lead_sans_serif(family: &str) {
-    let mut collection = slint::fontique_011::shared_collection();
+    let mut collection = slint::fontique_012::shared_collection();
     let Some(id) = collection.family_id(family) else {
         log::warn!("no font family {family:?}; menus use the system's sans-serif font");
         return;

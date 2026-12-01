@@ -284,7 +284,7 @@ component LineList inherits VerticalLayout {
         if YouTube.lines.length > 0: lines := ScrollView {
             property <int> loads: YouTube.loads;
             property <length> line-height: root.line-height;
-            property <int> reveal: LibraryUi.focus-serial;
+            property <int> reveal: YouTubeUi.focus-serial;
             property <YouTubeLine> last: YouTube.lines[YouTube.lines.length - 1];
             accessible-role: list;
             accessible-orientation: Orientation.vertical;
@@ -375,32 +375,28 @@ component LineList inherits VerticalLayout {
             scrolled => {
                 root.settled = YouTube.loads;
             }
-            // Leaves a margin past the card or channel the keyboard moved
-            // to. Slint has already scrolled it just into sight, as it does
-            // whatever takes the focus in a Flickable, after the card said
-            // where it was: focus-top and focus-bottom are where it was before
-            // that, and say only which way it came in. Scrolled by them again,
-            // the list went as far again past it, the card out of sight. A
-            // card taller than the list shows Slint scrolls nowhere, so the
-            // list puts its top in sight: left out of it, the card lost the
-            // keyboard with the next key. The window coming back gives the
-            // card the keyboard back where it is, which Slint scrolls nowhere,
-            // so the list scrolls it the whole way in. What is above the list
-            // (a channel's Subscribe) moves it not at all.
+            // Scrolls the card or channel the keyboard moved to into sight
+            // with an 8px margin. `YouTubeUi.focus-top` and `focus-bottom` are
+            // in content coordinates, so this places the list identically
+            // whether Slint started a smooth scroll animation (leaving
+            // `content-y` at its prior offset), scrolled immediately (reduced
+            // motion), or did not scroll (window activation). Controls outside
+            // the list never bump `YouTubeUi.focus-serial`, so they leave the
+            // list untouched.
             changed reveal => {
-                let top = LibraryUi.focus-top - self.absolute-position.y;
-                let bottom = LibraryUi.focus-bottom - self.absolute-position.y;
-                let scrolled = LibraryUi.focus-reason != FocusReason.window-activation;
+                let top = YouTubeUi.focus-top;
+                let bottom = YouTubeUi.focus-bottom;
                 root.settled = YouTube.loads;
                 if !YouTubeUi.keys-on-lines {
                     return;
                 }
+                let floor = min(0px, self.visible-height - self.content-height);
                 if bottom - top > self.visible-height {
-                    self.content-y = max(min(0px, self.visible-height - self.content-height), min(0px, self.content-y - top + 8px));
-                } else if top < 0 {
-                    self.content-y = min(0px, self.content-y - (scrolled ? 0px : top) + 8px);
-                } else if bottom > self.visible-height {
-                    self.content-y = max(min(0px, self.visible-height - self.content-height), self.content-y - (scrolled ? 0px : bottom - self.visible-height) - 8px);
+                    self.content-y = max(floor, min(0px, -top + 8px));
+                } else if top < -self.content-y + 8px {
+                    self.content-y = max(floor, min(0px, -top + 8px));
+                } else if bottom > -self.content-y + self.visible-height - 8px {
+                    self.content-y = max(floor, min(0px, self.visible-height - bottom - 8px));
                 }
             }
 
@@ -436,6 +432,7 @@ component LineList inherits VerticalLayout {
                     width: root.available + 16px;
                     channel: line.channel;
                     tab-stop: row.tab-stop;
+                    row-y: row.y;
                 }
                 if line.kind == "videos": Rectangle {
                     for card[index] in line.cards: VideoCard {
@@ -444,6 +441,7 @@ component LineList inherits VerticalLayout {
                         width: root.card-width;
                         card: card;
                         tab-stop: row.tab-stop;
+                        row-y: row.y;
                     }
                 }
             }

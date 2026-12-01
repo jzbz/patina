@@ -43,13 +43,21 @@ export global YouTubeUi {
     // Whether the keyboard is on a card or channel of the page's list, and
     // how many times it went on to one or off one. Tab takes it off one and
     // then puts it on the next, so the list reads this only once that is
-    // over (see LineList).
+    // over (see LineList). `focus-top` and `focus-bottom` are in the list's
+    // own content coordinates so scrolling the list doesn't shift them before
+    // `changed reveal` runs.
     out property <bool> keys-on-lines;
     out property <int> keys-moves;
+    out property <length> focus-top;
+    out property <length> focus-bottom;
+    out property <int> focus-serial;
 
-    public function keys-on-line() {
+    public function keys-on-line(top: length, bottom: length) {
         self.keys-on-lines = true;
         self.keys-moves += 1;
+        self.focus-top = top;
+        self.focus-bottom = bottom;
+        self.focus-serial += 1;
     }
 
     public function keys-off-line() {
@@ -119,6 +127,8 @@ export component VideoCard inherits Rectangle {
     // it shows. Disabled instead, it refused it, and the keyboard went on to
     // the bar.
     in property <bool> tab-stop: true;
+    // Where this card's line starts in LineList's content.
+    in property <length> row-y;
     property <length> image-height: root.width * 9 / 16;
     // Marked as hovered while the pointer is on it, and while its menu is
     // open, so that a menu drawn over the next card is seen to be this one's.
@@ -176,8 +186,7 @@ export component VideoCard inherits Rectangle {
             reject
         }
         focus-gained(reason) => {
-            LibraryUi.reveal(self.absolute-position.y, self.absolute-position.y + self.height, reason);
-            YouTubeUi.keys-on-line();
+            YouTubeUi.keys-on-line(root.row-y + root.y, root.row-y + root.y + root.height);
         }
         focus-lost => {
             YouTubeUi.keys-off-line();
@@ -478,6 +487,8 @@ export component ChannelRow inherits Rectangle {
     in property <YouTubeChannel> channel;
     // Whether Tab stops on it and its button (see LineList).
     in property <bool> tab-stop: true;
+    // Where this row's line starts in LineList's content.
+    in property <length> row-y;
     height: YouTubeUi.channel-height - 6px;
     border-radius: Theme.control-radius;
     background: touch.has-hover ? Theme.hover : transparent;
@@ -490,11 +501,12 @@ export component ChannelRow inherits Rectangle {
 
     KeyFocus {
         focus-on-tab-navigation: root.tab-stop;
+        reveals: false;
         activated => {
             YouTubeUi.open-channel(root.channel.id);
         }
         focused => {
-            YouTubeUi.keys-on-line();
+            YouTubeUi.keys-on-line(root.row-y + root.y, root.row-y + root.y + root.height);
         }
         unfocused => {
             YouTubeUi.keys-off-line();
@@ -556,7 +568,7 @@ export component ChannelRow inherits Rectangle {
                 subscribed: root.channel.subscribed;
                 tab-stop: root.tab-stop;
                 focused => {
-                    YouTubeUi.keys-on-line();
+                    YouTubeUi.keys-on-line(root.row-y + root.y, root.row-y + root.y + root.height);
                 }
                 unfocused => {
                     YouTubeUi.keys-off-line();

@@ -9,7 +9,7 @@ use crate::settings::HistoryEntry;
 use crate::util::{self, format_time};
 use crate::{HistoryRow, HistoryWindow};
 use jiff::civil::Date;
-use jiff::{Timestamp, Zoned};
+use jiff::{Timestamp, ZonedDateTime};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -133,7 +133,7 @@ impl HistoryController {
             &entries,
             &query,
             self.group.get(),
-            &Zoned::now(),
+            &ZonedDateTime::now(),
             &self.missing.borrow(),
             &place,
         );
@@ -272,7 +272,7 @@ fn build(
     entries: &[HistoryEntry],
     query: &str,
     group: Group,
-    now: &Zoned,
+    now: &ZonedDateTime,
     missing: &HashSet<String>,
     place: &dyn Fn(&str) -> Option<String>,
 ) -> Vec<(HistoryRow, Option<String>)> {
@@ -291,7 +291,7 @@ fn build(
     let played = |entry: &HistoryEntry| {
         Timestamp::from_second(i64::try_from(entry.played_at).unwrap_or(0))
             .unwrap_or(Timestamp::UNIX_EPOCH)
-            .to_zoned(now.time_zone().clone())
+            .to_zoned_datetime(now.time_zone().clone())
     };
     // Groups in order of their most recent file.
     let mut groups: Vec<(String, Vec<&HistoryEntry>)> = Vec::new();
@@ -389,7 +389,7 @@ mod tests {
     use super::*;
 
     fn entry(path: &str, played_at: &str, position: f64, duration: f64) -> HistoryEntry {
-        let played_at: Zoned = format!("{played_at}[UTC]").parse().unwrap();
+        let played_at: ZonedDateTime = format!("{played_at}[UTC]").parse().unwrap();
         HistoryEntry {
             path: path.into(),
             title: file_name(path),
@@ -414,7 +414,7 @@ mod tests {
 
     #[test]
     fn rows_are_grouped_by_day_and_folder() {
-        let now: Zoned = "2026-10-26T20:00:00[UTC]".parse().unwrap();
+        let now: ZonedDateTime = "2026-10-26T20:00:00[UTC]".parse().unwrap();
         let entries = [
             entry("/media/show/02.mkv", "2026-10-26T19:00:00", 600.0, 1200.0),
             entry("/media/film.mp4", "2026-10-26T09:30:00", 0.0, 0.0),
@@ -462,7 +462,7 @@ mod tests {
 
     #[test]
     fn search_matches_titles_and_paths() {
-        let now: Zoned = "2026-10-26T20:00:00[UTC]".parse().unwrap();
+        let now: ZonedDateTime = "2026-10-26T20:00:00[UTC]".parse().unwrap();
         let entries = [
             entry("/media/show/02.mkv", "2026-10-26T19:00:00", 0.0, 0.0),
             entry("/media/film.mp4", "2026-10-26T09:30:00", 0.0, 0.0),
@@ -476,7 +476,7 @@ mod tests {
 
     #[test]
     fn jellyfin_items_show_their_server_and_never_their_entry() {
-        let now: Zoned = "2026-10-26T20:00:00[UTC]".parse().unwrap();
+        let now: ZonedDateTime = "2026-10-26T20:00:00[UTC]".parse().unwrap();
         let mut film = entry("jellyfin://srv/m1", "2026-10-26T19:00:00", 0.0, 0.0);
         film.title = "Night Signal".into();
         let entries = [

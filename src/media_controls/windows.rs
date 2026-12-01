@@ -59,7 +59,7 @@ impl Drop for Smtc {
 /// SMTC times are in 100 ns units.
 fn span(seconds: f64) -> TimeSpan {
     TimeSpan {
-        Duration: (seconds.max(0.0) * 10_000_000.0) as i64,
+        duration: (seconds.max(0.0) * 10_000_000.0) as i64,
     }
 }
 
@@ -114,7 +114,7 @@ impl Smtc {
                         if let Some(args) = args.as_ref() {
                             let requested = args.RequestedPlaybackPosition()?;
                             position(Command::SetPosition(
-                                (requested.Duration as f64 / 10_000_000.0).max(0.0),
+                                (requested.duration as f64 / 10_000_000.0).max(0.0),
                             ));
                         }
                         Ok(())

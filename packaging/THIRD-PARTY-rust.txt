@@ -24,31 +24,31 @@ ab_glyph_rasterizer 0.1.10
     Apache-2.0
     https://github.com/alexheretic/ab-glyph
 
-accesskit 0.24.1
+accesskit 0.25.2
     MIT OR Apache-2.0
     https://github.com/AccessKit/accesskit
 
-accesskit_atspi_common 0.19.1
+accesskit_atspi_common 0.21.1
     MIT OR Apache-2.0
     https://github.com/AccessKit/accesskit
 
-accesskit_consumer 0.38.0
+accesskit_consumer 0.39.2
     MIT OR Apache-2.0
     https://github.com/AccessKit/accesskit
 
-accesskit_macos 0.26.3
+accesskit_macos 0.27.2
     MIT OR Apache-2.0
     https://github.com/AccessKit/accesskit
 
-accesskit_unix 0.22.1
+accesskit_unix 0.24.1
     MIT OR Apache-2.0
     https://github.com/AccessKit/accesskit
 
-accesskit_windows 0.34.0
+accesskit_windows 0.35.2
     MIT OR Apache-2.0
     https://github.com/AccessKit/accesskit
 
-accesskit_winit 0.33.2
+accesskit_winit 0.34.2
     Apache-2.0
     https://github.com/AccessKit/accesskit
 
@@ -60,11 +60,11 @@ aes 0.9.4
     MIT OR Apache-2.0
     https://github.com/RustCrypto/block-ciphers
 
-ahash 0.8.12
+ahash 0.8.15
     MIT OR Apache-2.0
     https://github.com/tkaitchuck/ahash
 
-allocator-api2 0.2.21
+allocator-api2 0.2.22
     MIT OR Apache-2.0
     https://github.com/zakarumych/allocator-api2
 
@@ -92,7 +92,7 @@ anstyle-wincon 3.0.11
     MIT OR Apache-2.0
     https://github.com/rust-cli/anstyle.git
 
-apple-native-keyring-store 1.0.2
+apple-native-keyring-store 1.0.3
     MIT OR Apache-2.0
     https://github.com/open-source-cooperative/apple-native-keyring-store.git
 
@@ -104,7 +104,7 @@ arrayref 0.3.9
     BSD-2-Clause
     https://github.com/droundy/arrayref
 
-arrayvec 0.7.8
+arrayvec 0.7.9
     MIT OR Apache-2.0
     https://github.com/bluss/arrayvec
 
@@ -224,7 +224,7 @@ byteorder-lite 0.1.0
     Unlicense OR MIT
     https://github.com/image-rs/byteorder-lite
 
-bytes 1.12.1
+bytes 1.12.2
     MIT
     https://github.com/tokio-rs/bytes
 
@@ -336,7 +336,7 @@ cpufeatures 0.3.1
     MIT OR Apache-2.0
     https://github.com/RustCrypto/utils
 
-crc32fast 1.5.5
+crc32fast 1.5.6
     MIT OR Apache-2.0
     https://github.com/srijs/rust-crc32fast
 
@@ -368,7 +368,7 @@ ctor 0.10.1
     Apache-2.0 OR MIT
     https://github.com/mmastrac/rust-ctor
 
-ctrlc 3.5.2
+ctrlc 3.5.3
     MIT OR Apache-2.0
     https://github.com/Detegr/rust-ctrlc.git
 
@@ -444,11 +444,11 @@ enumflags2_derive 0.7.12
     MIT OR Apache-2.0
     https://github.com/meithecatte/enumflags2
 
-env_filter 2.0.0
+env_filter 2.1.0
     MIT OR Apache-2.0
     https://github.com/rust-cli/env_logger
 
-env_logger 0.11.11
+env_logger 0.11.12
     MIT OR Apache-2.0
     https://github.com/rust-cli/env_logger
 
@@ -484,7 +484,7 @@ fdeflate 0.3.7
     MIT OR Apache-2.0
     https://github.com/image-rs/fdeflate
 
-femtovg 0.27.0
+femtovg 0.28.0
     MIT OR Apache-2.0
     https://github.com/femtovg/femtovg
 
@@ -528,7 +528,7 @@ fontdb 0.24.0
     MIT
     https://github.com/RazrFalcon/fontdb
 
-fontique 0.11.1
+fontique 0.12.0
     Apache-2.0 OR MIT
     https://github.com/linebender/parley
 
@@ -544,7 +544,7 @@ foreign-types-shared 0.3.1
     MIT OR Apache-2.0
     https://github.com/sfackler/foreign-types
 
-form_urlencoded 1.2.2
+form_urlencoded 1.2.3
     MIT OR Apache-2.0
     https://github.com/servo/rust-url
 
@@ -596,10 +596,6 @@ getrandom 0.2.17
     MIT OR Apache-2.0
     https://github.com/rust-random/getrandom
 
-getrandom 0.3.4
-    MIT OR Apache-2.0
-    https://github.com/rust-random/getrandom
-
 getrandom 0.4.3
     MIT OR Apache-2.0
     https://github.com/rust-random/getrandom
@@ -648,7 +644,7 @@ hashbrown 0.16.1
     MIT OR Apache-2.0
     https://github.com/rust-lang/hashbrown
 
-hashbrown 0.17.1
+hashbrown 0.17.2
     MIT OR Apache-2.0
     https://github.com/rust-lang/hashbrown
 
@@ -684,35 +680,35 @@ hybrid-array 0.4.15
     MIT OR Apache-2.0
     https://github.com/RustCrypto/hybrid-array
 
-i-slint-backend-selector 1.18.1
+i-slint-backend-selector 1.19.1
     GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
     https://github.com/slint-ui/slint
 
-i-slint-backend-winit 1.18.1
+i-slint-backend-winit 1.19.1
     GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
     https://github.com/slint-ui/slint
 
-i-slint-common 1.18.1
+i-slint-common 1.19.1
     GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
     https://github.com/slint-ui/slint
 
-i-slint-compiler 1.18.1
+i-slint-compiler 1.19.1
     GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
     https://github.com/slint-ui/slint
 
-i-slint-core 1.18.1
+i-slint-core 1.19.1
     GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
     https://github.com/slint-ui/slint
 
-i-slint-core-macros 1.18.1
+i-slint-core-macros 1.19.1
     GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
     https://github.com/slint-ui/slint
 
-i-slint-renderer-femtovg 1.18.1
+i-slint-renderer-femtovg 1.19.1
     GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
     https://github.com/slint-ui/slint
 
-i-slint-renderer-software 1.18.1
+i-slint-renderer-software 1.19.1
     GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
     https://github.com/slint-ui/slint
 
@@ -816,27 +812,27 @@ itoa 1.0.19
     MIT OR Apache-2.0
     https://github.com/dtolnay/itoa
 
-jiff 0.2.43
+jiff 1.0.3
     Unlicense OR MIT
     https://github.com/BurntSushi/jiff
 
-jiff-core 0.1.5
+jiff-core 1.0.2
     Unlicense OR MIT
     https://github.com/BurntSushi/jiff
 
-jiff-tzdb 0.1.9
+jiff-tzdb 1.0.0
     Unlicense OR MIT
     https://github.com/BurntSushi/jiff
 
-jiff-tzdb-platform 0.1.3
+jiff-tzdb-platform 1.0.0
     Unlicense OR MIT
     https://github.com/BurntSushi/jiff
 
-keyboard-types 0.7.0
+keyboard-types 0.8.3
     MIT OR Apache-2.0
-    https://github.com/pyfisch/keyboard-types
+    https://github.com/rust-windowing/keyboard-types
 
-keyring-core 1.0.1
+keyring-core 1.1.0
     MIT OR Apache-2.0
     https://github.com/open-source-cooperative/keyring-core.git
 
@@ -852,7 +848,7 @@ libloading 0.8.9
     ISC
     https://github.com/nagisa/rust_libloading/
 
-libloading 0.9.0
+libloading 0.9.1
     ISC
     https://github.com/nagisa/rust_libloading/
 
@@ -924,11 +920,11 @@ moxcms 0.8.1
     BSD-3-Clause OR Apache-2.0
     https://github.com/awxkee/moxcms.git
 
-muda 0.19.3
+muda 0.21.2
     Apache-2.0 OR MIT
     https://github.com/tauri-apps/muda
 
-nix 0.31.3
+nix 0.32.0
     MIT
     https://github.com/nix-rust/nix
 
@@ -1076,11 +1072,19 @@ parlance 0.1.1
     Apache-2.0 OR MIT
     https://github.com/linebender/parley
 
-parley 0.11.1
+parley 0.12.0
     Apache-2.0 OR MIT
     https://github.com/linebender/parley
 
-parley_data 0.11.1
+parley_data 0.12.0
+    Apache-2.0 OR MIT
+    https://github.com/linebender/parley
+
+parley_emoji 0.12.0
+    MIT
+    https://github.com/linebender/parley
+
+parley_engine 0.12.0
     Apache-2.0 OR MIT
     https://github.com/linebender/parley
 
@@ -1092,19 +1096,19 @@ petgraph 0.8.3
     MIT OR Apache-2.0
     https://github.com/petgraph/petgraph
 
-phf 0.13.1
+phf 0.14.0
     MIT
     https://github.com/rust-phf/rust-phf
 
-phf_generator 0.13.1
+phf_generator 0.14.0
     MIT
     https://github.com/rust-phf/rust-phf
 
-phf_macros 0.13.1
+phf_macros 0.14.0
     MIT
     https://github.com/rust-phf/rust-phf
 
-phf_shared 0.13.1
+phf_shared 0.14.0
     MIT
     https://github.com/rust-phf/rust-phf
 
@@ -1112,15 +1116,15 @@ pico-args 0.5.0
     MIT
     https://github.com/RazrFalcon/pico-args
 
-pin-project 1.1.13
+pin-project 1.2.0
     Apache-2.0 OR MIT
     https://github.com/taiki-e/pin-project
 
-pin-project-internal 1.1.13
+pin-project-internal 1.2.0
     Apache-2.0 OR MIT
     https://github.com/taiki-e/pin-project
 
-pin-project-lite 0.2.17
+pin-project-lite 0.2.18
     Apache-2.0 OR MIT
     https://github.com/taiki-e/pin-project-lite
 
@@ -1144,8 +1148,8 @@ polling 3.11.0
     Apache-2.0 OR MIT
     https://github.com/smol-rs/polling
 
-pollster 1.0.1
-    Apache-2.0 OR MIT
+pollster 1.0.3
+    MIT OR Apache-2.0
     https://github.com/zesterer/pollster
 
 polycool 0.4.0
@@ -1196,7 +1200,7 @@ read-fonts 0.41.0
     MIT OR Apache-2.0
     https://github.com/googlefonts/fontations
 
-resvg 0.48.1
+resvg 0.49.0
     Apache-2.0 OR MIT
     https://github.com/linebender/resvg
 
@@ -1312,7 +1316,7 @@ serde_repr 0.1.21
     MIT OR Apache-2.0
     https://github.com/dtolnay/serde-repr
 
-sha2 0.11.1
+sha2 0.11.3
     MIT OR Apache-2.0
     https://github.com/RustCrypto/hashes
 
@@ -1340,11 +1344,11 @@ slab 0.4.12
     MIT
     https://github.com/tokio-rs/slab
 
-slint 1.18.1
+slint 1.19.1
     GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
     https://github.com/slint-ui/slint
 
-slint-macros 1.18.1
+slint-macros 1.19.1
     GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
     https://github.com/slint-ui/slint
 
@@ -1352,9 +1356,9 @@ slotmap 1.1.1
     Zlib
     https://github.com/orlp/slotmap
 
-smallvec 1.16.5
+smallvec 1.16.6
     MIT OR Apache-2.0
-    https://github.com/servo/rust-smallvec
+    https://github.com/smallvec/smallvec
 
 smithay-client-toolkit 0.19.2
     MIT
@@ -1435,7 +1439,7 @@ sys-locale 0.3.2
     MIT OR Apache-2.0
     https://github.com/1Password/sys-locale
 
-taffy 0.10.1
+taffy 0.15.1
     MIT
     https://github.com/DioxusLabs/taffy
 
@@ -1495,11 +1499,11 @@ toml_datetime 1.1.3+spec-1.1.0
     MIT OR Apache-2.0
     https://github.com/toml-rs/toml
 
-toml_edit 0.25.19+spec-1.1.0
+toml_edit 0.25.21+spec-1.1.0
     MIT OR Apache-2.0
     https://github.com/toml-rs/toml
 
-toml_parser 1.1.5+spec-1.1.0
+toml_parser 1.1.7+spec-1.1.0
     MIT OR Apache-2.0
     https://github.com/toml-rs/toml
 
@@ -1515,7 +1519,7 @@ tracing-core 0.1.36
     MIT
     https://github.com/tokio-rs/tracing
 
-trash 5.3.0
+trash 5.4.0
     MIT
     https://github.com/ArturKovacs/trash
 
@@ -1587,7 +1591,7 @@ ureq-proto 0.7.1
     MIT OR Apache-2.0
     https://github.com/algesten/ureq-proto
 
-url 2.5.8
+url 2.5.9
     MIT OR Apache-2.0
     https://github.com/servo/rust-url
 
@@ -1595,7 +1599,7 @@ urlencoding 2.1.3
     MIT
     https://github.com/kornelski/rust_urlencoding
 
-usvg 0.48.1
+usvg 0.49.0
     Apache-2.0 OR MIT
     https://github.com/linebender/resvg
 
@@ -1615,15 +1619,15 @@ utf_types 1.0.0
     Apache-2.0 OR MIT
     https://github.com/hsivonen/utf_types
 
-uuid 1.29.2
+uuid 1.29.3
     Apache-2.0 OR MIT
     https://github.com/uuid-rs/uuid
 
-vtable 0.5.0
+vtable 0.5.1
     MIT OR Apache-2.0
     https://github.com/slint-ui/slint
 
-vtable-macro 0.5.0
+vtable-macro 0.5.1
     MIT OR Apache-2.0
     https://github.com/slint-ui/slint
 
@@ -1671,7 +1675,7 @@ wayland-sys 0.31.11
     MIT
     https://github.com/smithay/wayland-rs
 
-webbrowser 1.2.7
+webbrowser 1.2.8
     MIT OR Apache-2.0
     https://github.com/amodm/webbrowser-rs
 
@@ -1687,7 +1691,15 @@ windows 0.62.2
     MIT OR Apache-2.0
     https://github.com/microsoft/windows-rs
 
+windows 0.101.0
+    MIT OR Apache-2.0
+    https://github.com/microsoft/windows-rs
+
 windows-collections 0.3.2
+    MIT OR Apache-2.0
+    https://github.com/microsoft/windows-rs
+
+windows-collections 0.101.0
     MIT OR Apache-2.0
     https://github.com/microsoft/windows-rs
 
@@ -1695,7 +1707,15 @@ windows-core 0.62.2
     MIT OR Apache-2.0
     https://github.com/microsoft/windows-rs
 
+windows-core 0.101.0
+    MIT OR Apache-2.0
+    https://github.com/microsoft/windows-rs
+
 windows-future 0.3.2
+    MIT OR Apache-2.0
+    https://github.com/microsoft/windows-rs
+
+windows-future 0.101.0
     MIT OR Apache-2.0
     https://github.com/microsoft/windows-rs
 
@@ -1703,11 +1723,23 @@ windows-implement 0.60.2
     MIT OR Apache-2.0
     https://github.com/microsoft/windows-rs
 
+windows-implement 0.101.0
+    MIT OR Apache-2.0
+    https://github.com/microsoft/windows-rs
+
 windows-interface 0.59.3
     MIT OR Apache-2.0
     https://github.com/microsoft/windows-rs
 
+windows-interface 0.101.0
+    MIT OR Apache-2.0
+    https://github.com/microsoft/windows-rs
+
 windows-link 0.2.1
+    MIT OR Apache-2.0
+    https://github.com/microsoft/windows-rs
+
+windows-link 0.101.0
     MIT OR Apache-2.0
     https://github.com/microsoft/windows-rs
 
@@ -1719,11 +1751,27 @@ windows-numerics 0.3.1
     MIT OR Apache-2.0
     https://github.com/microsoft/windows-rs
 
+windows-numerics 0.101.0
+    MIT OR Apache-2.0
+    https://github.com/microsoft/windows-rs
+
+windows-reference 0.101.0
+    MIT OR Apache-2.0
+    https://github.com/microsoft/windows-rs
+
 windows-result 0.4.1
     MIT OR Apache-2.0
     https://github.com/microsoft/windows-rs
 
+windows-result 0.101.0
+    MIT OR Apache-2.0
+    https://github.com/microsoft/windows-rs
+
 windows-strings 0.5.1
+    MIT OR Apache-2.0
+    https://github.com/microsoft/windows-rs
+
+windows-strings 0.101.0
     MIT OR Apache-2.0
     https://github.com/microsoft/windows-rs
 
@@ -1739,11 +1787,23 @@ windows-sys 0.61.2
     MIT OR Apache-2.0
     https://github.com/microsoft/windows-rs
 
+windows-sys 0.101.0
+    MIT OR Apache-2.0
+    https://github.com/microsoft/windows-rs
+
 windows-targets 0.52.6
     MIT OR Apache-2.0
     https://github.com/microsoft/windows-rs
 
 windows-threading 0.2.1
+    MIT OR Apache-2.0
+    https://github.com/microsoft/windows-rs
+
+windows-threading 0.101.0
+    MIT OR Apache-2.0
+    https://github.com/microsoft/windows-rs
+
+windows-time 0.101.0
     MIT OR Apache-2.0
     https://github.com/microsoft/windows-rs
 
@@ -1803,7 +1863,7 @@ yazi 0.2.2
     Apache-2.0 OR MIT
     https://github.com/dfrg/yazi
 
-yeslogic-fontconfig-sys 6.0.1
+yeslogic-fontconfig-sys 6.0.2
     MIT
     https://github.com/yeslogic/fontconfig-rs
 
@@ -1819,7 +1879,7 @@ zbus 5.19.0
     MIT
     https://github.com/z-galaxy/zbus/
 
-zbus 6.2.1
+zbus 6.6.0
     MIT
     https://github.com/z-galaxy/zbus/
 
@@ -1839,7 +1899,7 @@ zbus_macros 5.19.0
     MIT
     https://github.com/z-galaxy/zbus/
 
-zbus_macros 6.2.1
+zbus_macros 6.6.0
     MIT
     https://github.com/z-galaxy/zbus/
 
@@ -1847,7 +1907,7 @@ zbus_names 4.3.5
     MIT
     https://github.com/z-galaxy/zbus/
 
-zbus_utils 6.1.0
+zbus_utils 6.2.0
     MIT
     https://github.com/z-galaxy/zbus/
 
@@ -1855,7 +1915,7 @@ zbus_xml 5.2.1
     MIT
     https://github.com/z-galaxy/zbus/
 
-zcheapstr 1.2.0
+zcheapstr 1.4.0
     MIT
     https://github.com/z-galaxy/zcheapstr/
 
@@ -1863,7 +1923,7 @@ zeno 0.3.3
     Apache-2.0 OR MIT
     https://github.com/dfrg/zeno
 
-zerocopy 0.8.63
+zerocopy 0.8.66
     BSD-2-Clause OR Apache-2.0 OR MIT
     https://github.com/google/zerocopy
 
@@ -1875,7 +1935,7 @@ zerofrom-derive 0.1.8
     Unicode-3.0
     https://github.com/unicode-org/icu4x
 
-zeroize 1.9.1
+zeroize 1.9.2
     Apache-2.0 OR MIT
     https://github.com/RustCrypto/utils
 
@@ -1895,11 +1955,11 @@ zmij 1.0.23
     MIT
     https://github.com/dtolnay/zmij
 
-zruntime 0.2.2
+zruntime 0.2.4
     MIT
     https://github.com/z-galaxy/zruntime
 
-zune-core 0.5.3
+zune-core 0.5.4
     MIT OR Apache-2.0 OR Zlib
     https://github.com/etemesi254/zune-image
 
@@ -3617,7 +3677,7 @@ Apache License
 Apache License 2.0
 
 Used by:
-    accesskit_winit 0.33.2, by The AccessKit contributors
+    accesskit_winit 0.34.2, by The AccessKit contributors
 
 The crates above ship no copy of this licence, so this is its standard
 text. Each one's copyright is held by its authors, named beside it where the
@@ -4626,7 +4686,7 @@ ISC License
 
 Used by:
     libloading 0.8.9
-    libloading 0.9.0
+    libloading 0.9.1
 
 Copyright © 2015, Simonas Kazlauskas
 
@@ -4671,20 +4731,32 @@ third-party/chromium/LICENSE.
 MIT License
 
 Used by:
+    windows-collections 0.101.0
     windows-collections 0.3.2
+    windows-core 0.101.0
     windows-core 0.62.2
+    windows-future 0.101.0
     windows-future 0.3.2
+    windows-implement 0.101.0
     windows-implement 0.60.2
+    windows-interface 0.101.0
     windows-interface 0.59.3
+    windows-link 0.101.0
     windows-link 0.2.1
+    windows-numerics 0.101.0
     windows-numerics 0.3.1
+    windows-result 0.101.0
     windows-result 0.4.1
+    windows-strings 0.101.0
     windows-strings 0.5.1
+    windows-sys 0.101.0
     windows-sys 0.52.0
     windows-sys 0.59.0
     windows-sys 0.61.2
     windows-targets 0.52.6
+    windows-threading 0.101.0
     windows-threading 0.2.1
+    windows 0.101.0
     windows 0.62.2
     windows_x86_64_gnu 0.52.6
     windows_x86_64_msvc 0.52.6
@@ -4861,7 +4933,7 @@ SOFTWARE.
 MIT License
 
 Used by:
-    form_urlencoded 1.2.2
+    form_urlencoded 1.2.3
 
 Copyright (c) 2013-2016 The rust-url developers
 
@@ -4896,7 +4968,7 @@ Used by:
     data-url 0.3.2
     idna 1.1.0
     percent-encoding 2.3.2
-    url 2.5.8
+    url 2.5.9
 
 Copyright (c) 2013-2025 The rust-url developers
 
@@ -5036,7 +5108,7 @@ DEALINGS IN THE SOFTWARE.
 MIT License
 
 Used by:
-    uuid 1.29.2
+    uuid 1.29.3
 
 Copyright (c) 2014 The Rust Project Developers
 Copyright (c) 2018 Ashley Mannix, Christopher Armstrong, Dylan DPC, Hunar Roop Kahlon
@@ -5550,7 +5622,7 @@ Used by:
     hashbrown 0.14.5
     hashbrown 0.15.5
     hashbrown 0.16.1
-    hashbrown 0.17.1
+    hashbrown 0.17.2
 
 Copyright (c) 2016 Amanieu d'Antras
 
@@ -5681,8 +5753,8 @@ DEALINGS IN THE SOFTWARE.
 MIT License
 
 Used by:
-    apple-native-keyring-store 1.0.2
-    keyring-core 1.0.1
+    apple-native-keyring-store 1.0.3
+    keyring-core 1.1.0
     zbus-secret-service-keyring-store 1.0.1
 
 Copyright (c) 2016 keyring Developers
@@ -5875,7 +5947,7 @@ DEALINGS IN THE SOFTWARE.
 MIT License
 
 Used by:
-    sha2 0.11.1
+    sha2 0.11.3
 
 Copyright (c) 2016-2026 The RustCrypto Project Developers
 Copyright (c) 2016 Artyom Pavlov
@@ -6064,7 +6136,7 @@ DEALINGS IN THE SOFTWARE.
 MIT License
 
 Used by:
-    keyboard-types 0.7.0
+    keyboard-types 0.8.3
 
 Copyright (c) 2017 Pyfisch
 
@@ -6279,7 +6351,7 @@ DEALINGS IN THE SOFTWARE.
 MIT License
 
 Used by:
-    bytes 1.12.1
+    bytes 1.12.2
 
 Copyright (c) 2018 Carl Lerche
 
@@ -6370,7 +6442,7 @@ DEALINGS IN THE SOFTWARE.
 MIT License
 
 Used by:
-    smallvec 1.16.5
+    smallvec 1.16.6
 
 Copyright (c) 2018 The Servo Project Developers
 
@@ -6434,7 +6506,7 @@ DEALINGS IN THE SOFTWARE.
 MIT License
 
 Used by:
-    ahash 0.8.12
+    ahash 0.8.15
 
 Copyright (c) 2018 Tom Kaitchuck
 
@@ -6731,40 +6803,7 @@ DEALINGS IN THE SOFTWARE.
 MIT License
 
 Used by:
-    getrandom 0.3.4
-
-Copyright (c) 2018-2025 The rust-random Project Developers
-Copyright (c) 2014 The Rust Project Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-================================================================================
-MIT License
-
-Used by:
-    zeroize 1.9.1
+    zeroize 1.9.2
 
 Copyright (c) 2018-2026 The RustCrypto Project Developers
 
@@ -7290,7 +7329,7 @@ SOFTWARE.
 MIT License
 
 Used by:
-    pollster 1.0.1
+    pollster 1.0.3
 
 Copyright (c) 2020-2021 Joshua Barretto
 
@@ -7684,11 +7723,11 @@ MIT License
 
 Used by:
     zbus 5.19.0
-    zbus 6.2.1
+    zbus 6.6.0
     zbus_macros 5.19.0
-    zbus_macros 6.2.1
+    zbus_macros 6.6.0
     zbus_names 4.3.5
-    zbus_utils 6.1.0
+    zbus_utils 6.2.0
     zbus_xml 5.2.1
     zvariant 5.15.1
     zvariant_derive 5.15.1
@@ -7787,7 +7826,7 @@ DEALINGS IN THE SOFTWARE.
 MIT License
 
 Used by:
-    zcheapstr 1.2.0
+    zcheapstr 1.4.0
 
 Copyright (c) 2026 Zeeshan Ali Khan & zcheapstr contributors
 
@@ -7819,7 +7858,7 @@ DEALINGS IN THE SOFTWARE.
 MIT License
 
 Used by:
-    zruntime 0.2.2
+    zruntime 0.2.4
 
 Copyright (c) 2026 Zeeshan Ali Khan & zruntime contributors
 
@@ -7864,13 +7903,13 @@ Used by:
     anstyle-wincon 3.0.11
     anstyle 1.0.14
     colorchoice 1.0.5
-    env_filter 2.0.0
-    env_logger 0.11.11
+    env_filter 2.1.0
+    env_logger 0.11.12
     is_terminal_polyfill 1.70.2
     once_cell_polyfill 1.70.2
     toml_datetime 1.1.3+spec-1.1.0
-    toml_edit 0.25.19+spec-1.1.0
-    toml_parser 1.1.5+spec-1.1.0
+    toml_edit 0.25.21+spec-1.1.0
+    toml_parser 1.1.7+spec-1.1.0
 
 Copyright (c) Individual contributors
 
@@ -7960,7 +7999,7 @@ DEALINGS IN THE SOFTWARE.
 MIT License
 
 Used by:
-    arrayvec 0.7.8
+    arrayvec 0.7.9
 
 Copyright (c) Ulrik Sverdrup "bluss" 2015-2023
 
@@ -8006,8 +8045,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 MIT License
 
 Used by:
-    resvg 0.48.1
-    usvg 0.48.1
+    resvg 0.49.0
+    usvg 0.49.0
 
 Copyright 2017 the Resvg Authors
 
@@ -8039,7 +8078,7 @@ DEALINGS IN THE SOFTWARE.
 MIT License
 
 Used by:
-    trash 5.3.0
+    trash 5.4.0
 
 Copyright 2019 Artúr Barnabás Kovács
 
@@ -8128,8 +8167,8 @@ MIT License
 
 Used by:
     parlance 0.1.1
-    parley 0.11.1
-    parley_data 0.11.1
+    parley 0.12.0
+    parley_data 0.12.0
 
 Copyright 2020 the Parley Authors
 
@@ -8161,7 +8200,41 @@ DEALINGS IN THE SOFTWARE.
 MIT License
 
 Used by:
-    femtovg 0.27.0
+    parley_emoji 0.12.0
+
+Copyright 2020 the Parley Authors
+Copyright (c) 2026 Christian Hansen <chansen@cpan.org>
+<https://github.com/chansen/c-emoji>
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+================================================================================
+MIT License
+
+Used by:
+    femtovg 0.28.0
 
 Copyright 2021 Developers of the femtovg project
 
@@ -8233,7 +8306,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 MIT License
 
 Used by:
-    zerocopy 0.8.63
+    zerocopy 0.8.66
 
 Copyright 2023 The Fuchsia Authors
 
@@ -8265,9 +8338,41 @@ DEALINGS IN THE SOFTWARE.
 MIT License
 
 Used by:
-    fontique 0.11.1
+    fontique 0.12.0
 
 Copyright 2024 the Parley Authors
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+================================================================================
+MIT License
+
+Used by:
+    parley_engine 0.12.0
+
+Copyright 2025 the Parley Authors
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -8508,7 +8613,7 @@ SOFTWARE.
 MIT License
 
 Used by:
-    crc32fast 1.5.5
+    crc32fast 1.5.6
 
 MIT License
 
@@ -8863,7 +8968,7 @@ SOFTWARE.
 MIT License
 
 Used by:
-    muda 0.19.3
+    muda 0.21.2
 
 MIT License
 
@@ -8947,12 +9052,12 @@ SOFTWARE.
 MIT License
 
 Used by:
-    accesskit 0.24.1, by The AccessKit contributors
-    accesskit_atspi_common 0.19.1, by The AccessKit contributors
-    accesskit_consumer 0.38.0, by The AccessKit contributors
-    accesskit_macos 0.26.3, by The AccessKit contributors
-    accesskit_unix 0.22.1, by The AccessKit contributors
-    accesskit_windows 0.34.0, by The AccessKit contributors
+    accesskit 0.25.2, by The AccessKit contributors
+    accesskit_atspi_common 0.21.1, by The AccessKit contributors
+    accesskit_consumer 0.39.2, by The AccessKit contributors
+    accesskit_macos 0.27.2, by The AccessKit contributors
+    accesskit_unix 0.24.1, by The AccessKit contributors
+    accesskit_windows 0.35.2, by The AccessKit contributors
     block2 0.5.1, by Steven Sheldon, Mads Marquart <mads@marquart.dk>
     block2 0.6.2, by Mads Marquart <mads@marquart.dk>
     dispatch2 0.3.1, by Mads Marquart <mads@marquart.dk>, Mary <mary@mary.zone>
@@ -8976,7 +9081,9 @@ Used by:
     objc2-uniform-type-identifiers 0.3.2
     objc2 0.5.3, by Steven Sheldon, Mads Marquart <mads@marquart.dk>
     objc2 0.6.5, by Mads Marquart <mads@marquart.dk>
-    taffy 0.10.1, by Alice Cecile <alice.i.cecile@gmail.com>, Johnathan Kelley <jkelleyrtp@gmail.com>, Nico Burns <nico@nicoburns.com>
+    taffy 0.15.1, by Alice Cecile <alice.i.cecile@gmail.com>, Johnathan Kelley <jkelleyrtp@gmail.com>, Nico Burns <nico@nicoburns.com>
+    windows-reference 0.101.0
+    windows-time 0.101.0
 
 The crates above ship no copy of this licence, so this is its standard
 text. Each one's copyright is held by its authors, named beside it where the
@@ -9007,8 +9114,8 @@ MIT License
 Used by:
     const-field-offset-macro 0.2.1
     const-field-offset 0.2.1
-    vtable-macro 0.5.0
-    vtable 0.5.0
+    vtable-macro 0.5.1
+    vtable 0.5.1
 
 MIT License
 
@@ -9052,7 +9159,7 @@ SOFTWARE.
 MIT License
 
 Used by:
-    zune-core 0.5.3
+    zune-core 0.5.4
     zune-jpeg 0.5.15
 
 MIT License
@@ -9308,7 +9415,7 @@ Used by:
     blocking 1.7.0
     concurrent-queue 2.5.0
     countme 3.0.1
-    ctrlc 3.5.2
+    ctrlc 3.5.3
     displaydoc 0.2.7
     endi 1.1.1
     event-listener-strategy 0.5.4
@@ -9323,9 +9430,9 @@ Used by:
     once_cell 1.21.4
     ordered-stream 0.2.0
     parking 2.2.1
-    pin-project-internal 1.1.13
-    pin-project-lite 0.2.17
-    pin-project 1.1.13
+    pin-project-internal 1.2.0
+    pin-project-lite 0.2.18
+    pin-project 1.2.0
     piper 0.2.5
     polling 3.11.0
     portable-atomic 1.15.0
@@ -9417,7 +9524,7 @@ DEALINGS IN THE SOFTWARE.
 MIT License
 
 Used by:
-    allocator-api2 0.2.21
+    allocator-api2 0.2.22
     text-size 1.1.1
 
 Permission is hereby granted, free of charge, to any
@@ -9642,10 +9749,10 @@ SOFTWARE.
 MIT License
 
 Used by:
-    phf 0.13.1
-    phf_generator 0.13.1
-    phf_macros 0.13.1
-    phf_shared 0.13.1
+    phf 0.14.0
+    phf_generator 0.14.0
+    phf_macros 0.14.0
+    phf_shared 0.14.0
 
 The MIT License (MIT)
 
@@ -9676,10 +9783,10 @@ Used by:
     byteorder 1.5.0
     csv-core 0.1.13
     csv 1.4.0
-    jiff-core 0.1.5
-    jiff-tzdb-platform 0.1.3
-    jiff-tzdb 0.1.9
-    jiff 0.2.43
+    jiff-core 1.0.2
+    jiff-tzdb-platform 1.0.0
+    jiff-tzdb 1.0.0
+    jiff 1.0.3
     memchr 2.8.3
 
 The MIT License (MIT)
@@ -9708,7 +9815,7 @@ THE SOFTWARE.
 MIT License
 
 Used by:
-    nix 0.31.3
+    nix 0.32.0
 
 The MIT License (MIT)
 
@@ -9792,7 +9899,7 @@ SOFTWARE.
 MIT License
 
 Used by:
-    webbrowser 1.2.7
+    webbrowser 1.2.8
 
 The MIT License (MIT)
 
@@ -10173,7 +10280,7 @@ SOFTWARE.
 MIT License
 
 Used by:
-    yeslogic-fontconfig-sys 6.0.1
+    yeslogic-fontconfig-sys 6.0.2
 
 The MIT License (MIT)
 
@@ -10926,16 +11033,16 @@ the following restrictions:
 Slint Royalty-free Desktop, Mobile, and Web Applications License 2.0
 
 Used by:
-    i-slint-backend-selector 1.18.1
-    i-slint-backend-winit 1.18.1
-    i-slint-common 1.18.1
-    i-slint-compiler 1.18.1
-    i-slint-core 1.18.1
-    i-slint-core-macros 1.18.1
-    i-slint-renderer-femtovg 1.18.1
-    i-slint-renderer-software 1.18.1
-    slint 1.18.1
-    slint-macros 1.18.1
+    i-slint-backend-selector 1.19.1
+    i-slint-backend-winit 1.19.1
+    i-slint-common 1.19.1
+    i-slint-compiler 1.19.1
+    i-slint-core 1.19.1
+    i-slint-core-macros 1.19.1
+    i-slint-renderer-femtovg 1.19.1
+    i-slint-renderer-software 1.19.1
+    slint 1.19.1
+    slint-macros 1.19.1
 
 Slint is under the GPL 3.0, this licence, or Slint's commercial licence, at
 the choice of whoever uses it. Patina uses it under this licence, whose
