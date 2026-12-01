@@ -67,7 +67,7 @@ package, and so are this file and THIRD-PARTY-rust.txt.
   `.github/workflows/build.yml` and `bundle/pyinstaller.py` built it;
   mutagen's source is at <https://github.com/quodlibet/mutagen>, certifi's
   at <https://github.com/certifi/python-certifi>.
-- **ffmpeg.exe**: FFmpeg 9.0.2, built for Patina as described under
+- **ffmpeg.exe**: FFmpeg 9.1, built for Patina as described under
   "ffmpeg" below; cross-compiled for x86_64 Windows with mingw-w64 and
   linked statically with MinGW's runtime. Under the LGPL 2.1 or later,
   whose text is LICENSE-ffmpeg.txt.
@@ -97,7 +97,7 @@ mpv are configured with.
   licences). Patched with `packaging/macos-libmpv-view-without-vulkan.patch`,
   without which 0.42.0 does not compile without Vulkan.
   <https://github.com/mpv-player/mpv/archive/refs/tags/v0.42.0.tar.gz>
-- **FFmpeg** 9.0.2, libavcodec.63, libavdevice.63, libavfilter.12,
+- **FFmpeg** 9.1, libavcodec.63, libavdevice.63, libavfilter.12,
   libavformat.63, libavutil.61, libswresample.7 and libswscale.10: from
   the same tarball as the ffmpeg described under "ffmpeg" below, and like
   it configured without `--enable-gpl`, `--enable-version3` or
@@ -110,7 +110,7 @@ mpv are configured with.
   later" of FFmpeg's licence allows. Both LGPL texts are included
   (ffmpeg-COPYING.LGPLv3 and ffmpeg-COPYING.LGPLv2.1), with the GPLv3's
   that the LGPLv3 builds on (ffmpeg-COPYING.GPLv3) and FFmpeg's
-  ffmpeg-LICENSE.md. <https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz>
+  ffmpeg-LICENSE.md. <https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz>
 - **OpenSSL** 3.5.9, its libssl and libcrypto linked statically into
   libavformat.63.dylib rather than shipped as files of their own: Apache
   License 2.0 (openssl-LICENSE.txt).
@@ -176,7 +176,7 @@ mpv are configured with.
   `.github/workflows/build.yml` and `bundle/pyinstaller.py` built it;
   mutagen's source is at <https://github.com/quodlibet/mutagen>, certifi's
   at <https://github.com/certifi/python-certifi>.
-- **ffmpeg**: FFmpeg 9.0.2, built for Patina as described under "ffmpeg"
+- **ffmpeg**: FFmpeg 9.1, built for Patina as described under "ffmpeg"
   below, once for arm64 and once for x86_64, each for macOS 11, joined into
   one file. Under the LGPL 2.1 or later, whose text is
   Contents/Resources/LICENSE-ffmpeg.txt.
@@ -188,9 +188,9 @@ own source release, with no other library, by `packaging/ffmpeg.sh` in
 Patina's repository, which also says why each part is enabled. Its
 corresponding source is these two together:
 
-- FFmpeg's source tarball `ffmpeg-9.0.2.tar.xz`,
-  <https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz>, SHA-256
-  `8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e`,
+- FFmpeg's source tarball `ffmpeg-9.1.tar.xz`,
+  <https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz>, SHA-256
+  `1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433`,
   signed by FFmpeg's release key
   (`FCF986EA15E6E293A5644F10B4322F04D67658D8`), unmodified;
 - `packaging/ffmpeg.sh` and `packaging/bundled-tools.env` at the release's

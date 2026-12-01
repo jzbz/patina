@@ -273,7 +273,7 @@ pub struct Preferences {
 }
 
 /// The number of changed defaults `Preferences::move_old_defaults` knows.
-const MOVED_DEFAULTS: u32 = 1;
+const MOVED_DEFAULTS: u32 = 2;
 
 impl Default for Preferences {
     fn default() -> Self {
@@ -436,6 +436,11 @@ impl Preferences {
         // 1: a click pauses rather than showing or hiding the controller.
         if moved < 1 && self.single_click == "toggle-osc" {
             self.single_click = "pause".into();
+            changed = true;
+        }
+        // 2: the default toolbar adds Media Info between Playlist and Quick Settings.
+        if moved < 2 && self.toolbar_buttons == ["pip", "playlist", "settings"] {
+            self.toolbar_buttons = Self::default().toolbar_buttons;
             changed = true;
         }
         changed
@@ -1884,6 +1889,40 @@ mod tests {
             Some(1),
         );
         assert_eq!(prefs.single_click, "toggle-osc");
+    }
+
+    #[test]
+    fn the_old_default_toolbar_adds_media_info_once() {
+        let old = r#"{"toolbar-buttons": ["pip", "playlist", "settings"], "volume": 40}"#;
+        let (prefs, left, count) = loaded_and_left("toolbar-old", old, Some(1));
+        assert_eq!(
+            prefs.toolbar_buttons,
+            ["pip", "playlist", "media-info", "settings"]
+        );
+        assert_eq!(prefs.volume, 40.0);
+        assert_eq!(
+            left["toolbar-buttons"],
+            serde_json::json!(["pip", "playlist", "media-info", "settings"]),
+            "the move is saved"
+        );
+        assert_eq!(count, MOVED_DEFAULTS);
+
+        // Removed again after the move, which saved the count.
+        let (prefs, left, _) = loaded_and_left("toolbar-chosen", old, Some(2));
+        assert_eq!(prefs.toolbar_buttons, ["pip", "playlist", "settings"]);
+        assert_eq!(
+            left["toolbar-buttons"],
+            serde_json::json!(["pip", "playlist", "settings"])
+        );
+
+        // A customized toolbar is left alone.
+        let (prefs, _, count) = loaded_and_left(
+            "toolbar-custom",
+            r#"{"toolbar-buttons": ["pip", "settings"]}"#,
+            Some(1),
+        );
+        assert_eq!(prefs.toolbar_buttons, ["pip", "settings"]);
+        assert_eq!(count, MOVED_DEFAULTS);
     }
 
     #[test]
