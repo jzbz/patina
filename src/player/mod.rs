@@ -372,34 +372,70 @@ fn give_ytdl_title(mpv: &Mpv) {
 /// batch, without crossing StartFile/EndFile boundaries or letting `Node::None`
 /// evict the last non-None value.
 fn coalesce_property_changes(batch: &mut Vec<Event>) {
-    let mut seen_value = std::collections::HashSet::new();
-    let mut seen_none = std::collections::HashSet::new();
+    if batch.len() <= 1 {
+        return;
+    }
+    let mut seen_value_small: u128 = 0;
+    let mut seen_none_small: u128 = 0;
+    let mut seen_value_large: Option<std::collections::HashSet<u64>> = None;
+    let mut seen_none_large: Option<std::collections::HashSet<u64>> = None;
     let mut keep = vec![true; batch.len()];
+    let mut any_dropped = false;
     for (index, event) in batch.iter().enumerate().rev() {
         match event {
             Event::StartFile { .. } | Event::EndFile { .. } => {
-                seen_value.clear();
-                seen_none.clear();
+                seen_value_small = 0;
+                seen_none_small = 0;
+                if let Some(set) = &mut seen_value_large {
+                    set.clear();
+                }
+                if let Some(set) = &mut seen_none_large {
+                    set.clear();
+                }
             }
             Event::PropertyChange {
                 userdata, value, ..
             } => {
-                if matches!(value, Node::None) {
-                    if seen_value.contains(userdata) || !seen_none.insert(*userdata) {
-                        keep[index] = false;
+                let id = *userdata;
+                let duplicate = if id < 128 {
+                    let bit = 1u128 << id;
+                    if matches!(value, Node::None) {
+                        let dup = (seen_value_small & bit) != 0 || (seen_none_small & bit) != 0;
+                        seen_none_small |= bit;
+                        dup
+                    } else {
+                        let dup = (seen_value_small & bit) != 0;
+                        seen_value_small |= bit;
+                        dup
                     }
-                } else if !seen_value.insert(*userdata) {
+                } else if matches!(value, Node::None) {
+                    let has_val = seen_value_large
+                        .as_ref()
+                        .is_some_and(|set| set.contains(&id));
+                    let inserted = seen_none_large
+                        .get_or_insert_with(std::collections::HashSet::new)
+                        .insert(id);
+                    has_val || !inserted
+                } else {
+                    !seen_value_large
+                        .get_or_insert_with(std::collections::HashSet::new)
+                        .insert(id)
+                };
+                if duplicate {
                     keep[index] = false;
+                    any_dropped = true;
                 }
             }
             _ => {}
         }
     }
-    let mut index = 0;
-    batch.retain(|_| {
-        index += 1;
-        keep[index - 1]
-    });
+    if any_dropped {
+        let mut index = 0;
+        batch.retain(|_| {
+            index += 1;
+            keep[index - 1]
+        });
+    }
 }
 
 fn log_mpv_message(message: &crate::mpv::LogMessage) {
