@@ -59,6 +59,11 @@ pub fn parse(link: &str) -> Result<Request, String> {
             "pip" => request.pip = on,
             _ => match name.strip_prefix("mpv_") {
                 Some(option) if SAFE_MPV_OPTIONS.contains(&option) => {
+                    if has_control_byte(&value) {
+                        return Err(format!(
+                            "mpv option {option:?} in a patina:// link contains a control character"
+                        ));
+                    }
                     request.mpv_options.push((option.to_owned(), value));
                 }
                 Some(option) => log::warn!("ignoring mpv option {option:?} from a patina:// link"),
@@ -76,10 +81,16 @@ pub fn parse(link: &str) -> Result<Request, String> {
     Ok(request)
 }
 
+fn has_control_byte(text: &str) -> bool {
+    text.bytes().any(|byte| byte < 0x20 || byte == 0x7f)
+}
+
 /// Whether a link may open `url`: a network stream of a kind on the list.
 pub fn is_stream(url: &str) -> bool {
-    url.split_once("://")
-        .is_some_and(|(scheme, _)| NETWORK_SCHEMES.contains(&scheme.to_ascii_lowercase().as_str()))
+    !has_control_byte(url)
+        && url.split_once("://").is_some_and(|(scheme, _)| {
+            NETWORK_SCHEMES.contains(&scheme.to_ascii_lowercase().as_str())
+        })
 }
 
 /// Network streams of any kind mpv plays from a playlist, a link's or not:
@@ -92,10 +103,11 @@ const MEDIA_STREAM_SCHEMES: &[&str] = &[
 /// Whether `url` is a network stream, rather than a file or one of mpv's
 /// own protocols.
 pub fn is_network_stream(url: &str) -> bool {
-    is_stream(url)
-        || url.split_once("://").is_some_and(|(scheme, _)| {
-            MEDIA_STREAM_SCHEMES.contains(&scheme.to_ascii_lowercase().as_str())
-        })
+    !has_control_byte(url)
+        && (is_stream(url)
+            || url.split_once("://").is_some_and(|(scheme, _)| {
+                MEDIA_STREAM_SCHEMES.contains(&scheme.to_ascii_lowercase().as_str())
+            }))
 }
 
 /// Whether `playlist` is one a link opened, or one such a playlist named.
@@ -150,6 +162,7 @@ fn decode(text: &str) -> Result<String, String> {
         if bytes[index] == b'%' {
             let byte = text
                 .get(index + 1..index + 3)
+                .filter(|hex| hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
                 .and_then(|hex| u8::from_str_radix(hex, 16).ok())
                 .ok_or_else(|| format!("bad escape in {text:?}"))?;
             decoded.push(byte);
@@ -481,5 +494,24 @@ mod tests {
         .unwrap();
         assert_eq!(request.sources, ["https://a"]);
         assert_eq!(request.mpv_options, [("volume".into(), "50".into())]);
+    }
+
+    #[test]
+    fn links_reject_signed_percent_escapes_and_control_bytes() {
+        for bad in [
+            "patina://open?url=https://a/%+a",
+            "patina://open?url=https://a/%+d",
+            "patina://open?url=https://a/%+0",
+            "patina://open?url=https://a/%0a",
+            "patina://open?url=https://a/%0d",
+            "patina://open?url=https://a/%00",
+            "patina://open?url=https://a&mpv_user-agent=foo%0d%0abar",
+            "patina://open?url=https://a&mpv_http-header-fields=X-A:%201%0aX-B:%202",
+            "patina://open?url=https://a&mpv_referrer=https://b/%7f",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+        assert!(!is_stream("https://a/b\nc"));
+        assert!(!is_network_stream("udp://@239.0.0.1:1234\r\n"));
     }
 }
