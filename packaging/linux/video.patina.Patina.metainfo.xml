@@ -76,7 +76,7 @@
        new commit. -->
   <screenshots>
     <screenshot type="default">
-      <image>https://raw.githubusercontent.com/jzbz/patina/ce6c465e45a9aef37efd4964064700a6e4db3799/packaging/screenshots/01-video.png</image>
+      <image>https://raw.githubusercontent.com/jzbz/patina/0f28faea3e30f0a3e561d4ee8278a117d1bd2350/packaging/screenshots/01-video.png</image>
       <caption>A film playing, with the title bar and the controller's chapter marks</caption>
     </screenshot>
     <screenshot>
@@ -192,6 +192,17 @@
     <!-- Each release is added here, newest first, dated the day of its tag,
          before tagging: release.yml's version job refuses a tag that has no
          release here. -->
+    <release version="0.2.0" date="2026-12-01">
+      <url type="details">https://github.com/jzbz/patina/releases/tag/v0.2.0</url>
+      <description>
+        <p>
+          Refreshes the interface with the Patina Atelier theme, adds a Media
+          Info button to the player toolbar, restores video lengths in the
+          YouTube feed, updates bundled yt-dlp (2026.11.23) and FFmpeg (9.1),
+          and fixes security, playback, Wayland, Jellyfin, and YouTube bugs.
+        </p>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-11-12">
       <url type="details">https://github.com/jzbz/patina/releases/tag/v0.1.0</url>
       <description>
