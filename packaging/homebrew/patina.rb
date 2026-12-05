@@ -20,8 +20,7 @@ cask "patina" do
   version "0.1.0"
   sha256 "0000000000000000000000000000000000000000000000000000000000000000"
 
-  url "https://github.com/jzbz/patina/releases/download/v#{version}/patina-v#{version}-macos-universal.zip",
-      verified: "github.com/jzbz/patina/"
+  url "https://github.com/jzbz/patina/releases/download/v#{version}/patina-v#{version}-macos-universal.zip"
   name "Patina"
   desc "Media player powered by mpv, with Jellyfin and YouTube clients"
   homepage "https://patina.video/"
@@ -31,10 +30,10 @@ cask "patina" do
     strategy :github_latest
   end
 
-  # Matches LSMinimumSystemVersion in the bundle's Info.plist, set by
-  # packaging/macos-bundle.sh: the libmpv and libraries in Contents/Frameworks
-  # are built for macOS 11 and later.
-  depends_on macos: :big_sur
+  # The bundle and Contents/Frameworks libraries are built for macOS 11.0+
+  # (LSMinimumSystemVersion in Info.plist), which is older than Homebrew's
+  # minimum supported macOS; Homebrew/OSDependsOn requires bare :macos.
+  depends_on :macos
 
   app "Patina.app"
   # `patina` on the PATH, to open files from a terminal. Patina resolves this
