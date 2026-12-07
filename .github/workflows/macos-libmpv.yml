@@ -106,8 +106,13 @@ jobs:
         run: |
           set -euo pipefail
           sudo xcode-select -s "$XCODE"
-          xcodebuild -version
-          version=$(xcodebuild -version | head -n1)
+          # Read all of xcodebuild's output before taking the first line:
+          # piping to `head -n1` closes stdout while xcodebuild is still
+          # writing its second line, making Cocoa throw Broken pipe (SIGABRT)
+          # under pipefail.
+          xcode_out=$(xcodebuild -version)
+          printf '%s\n' "$xcode_out"
+          version=${xcode_out%%$'\n'*}
           if [ "$version" != "Xcode $XCODE_VERSION" ]; then
             echo "::error::$XCODE is $version, not Xcode $XCODE_VERSION"
             exit 1
