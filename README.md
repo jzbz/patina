@@ -121,16 +121,24 @@ carries.
 
 ## Installing
 
+On Linux (`x86_64` and `aarch64`), Patina is on
+[FlatPark](https://flatpark.org/apps/video.patina.Patina):
+
+```bash
+flatpak remote-add flatpark https://dl.flatpark.org/flatpark.flatpakrepo
+flatpak install flatpark video.patina.Patina
+```
+
 Each [release on GitHub](https://github.com/jzbz/patina/releases/latest)
-carries:
+also carries:
 
 - `patina-vX.Y.Z-x86_64.flatpak` and `patina-vX.Y.Z-aarch64.flatpak`:
-  Flatpak bundles with libmpv, yt-dlp and Deno inside, installed with
-  `flatpak install --user patina-vX.Y.Z-x86_64.flatpak` (the runtime comes
-  from Flathub; Patina itself is not on Flathub). In the sandbox Patina reads
-  any file, but on its own writes only to Downloads and Pictures/Patina (and
-  to whatever file is chosen in a Save dialog), so it can move to the trash
-  only what is there.
+  standalone Flatpak bundles with libmpv, yt-dlp and Deno inside, installed
+  with `flatpak install ./patina-vX.Y.Z-x86_64.flatpak` (the runtime comes
+  from Flathub; Patina itself is on FlatPark rather than Flathub). In the
+  sandbox Patina reads any file, but on its own writes only to Downloads and
+  Pictures/Patina (and to whatever file is chosen in a Save dialog), so it can
+  move to the trash only what is there.
 - `patina-vX.Y.Z-macos-universal.zip`: Patina.app for macOS 11 and later,
   signed and notarised, with libmpv, yt-dlp and ffmpeg inside. With
   Homebrew, `brew install --cask jzbz/tap/patina` installs it and a `patina`
