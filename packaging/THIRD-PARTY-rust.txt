@@ -28,27 +28,27 @@ accesskit 0.25.2
     MIT OR Apache-2.0
     https://github.com/AccessKit/accesskit
 
-accesskit_atspi_common 0.21.1
+accesskit_atspi_common 0.21.2
     MIT OR Apache-2.0
     https://github.com/AccessKit/accesskit
 
-accesskit_consumer 0.39.2
+accesskit_consumer 0.39.3
     MIT OR Apache-2.0
     https://github.com/AccessKit/accesskit
 
-accesskit_macos 0.27.2
+accesskit_macos 0.27.3
     MIT OR Apache-2.0
     https://github.com/AccessKit/accesskit
 
-accesskit_unix 0.24.1
+accesskit_unix 0.24.2
     MIT OR Apache-2.0
     https://github.com/AccessKit/accesskit
 
-accesskit_windows 0.35.2
+accesskit_windows 0.35.3
     MIT OR Apache-2.0
     https://github.com/AccessKit/accesskit
 
-accesskit_winit 0.34.2
+accesskit_winit 0.34.3
     Apache-2.0
     https://github.com/AccessKit/accesskit
 
@@ -60,7 +60,7 @@ aes 0.9.4
     MIT OR Apache-2.0
     https://github.com/RustCrypto/block-ciphers
 
-ahash 0.8.15
+ahash 0.8.16
     MIT OR Apache-2.0
     https://github.com/tkaitchuck/ahash
 
@@ -72,23 +72,23 @@ annotate-snippets 0.12.18
     MIT OR Apache-2.0
     https://github.com/rust-lang/annotate-snippets-rs
 
-anstream 1.0.0
+anstream 1.0.1
     MIT OR Apache-2.0
     https://github.com/rust-cli/anstyle.git
 
-anstyle 1.0.14
+anstyle 1.0.15
     MIT OR Apache-2.0
     https://github.com/rust-cli/anstyle.git
 
-anstyle-parse 1.0.0
+anstyle-parse 1.0.1
     MIT OR Apache-2.0
     https://github.com/rust-cli/anstyle.git
 
-anstyle-query 1.1.5
+anstyle-query 1.1.6
     MIT OR Apache-2.0
     https://github.com/rust-cli/anstyle.git
 
-anstyle-wincon 3.0.11
+anstyle-wincon 3.0.12
     MIT OR Apache-2.0
     https://github.com/rust-cli/anstyle.git
 
@@ -132,7 +132,7 @@ async-lock 3.5.0
     Apache-2.0 OR MIT
     https://github.com/smol-rs/async-lock
 
-async-process 2.5.0
+async-process 2.6.0
     Apache-2.0 OR MIT
     https://github.com/smol-rs/async-process
 
@@ -140,11 +140,11 @@ async-recursion 1.2.0
     MIT OR Apache-2.0
     https://github.com/dcchut/async-recursion
 
-async-signal 0.2.14
+async-signal 0.2.15
     Apache-2.0 OR MIT
     https://github.com/smol-rs/async-signal
 
-async-task 4.7.1
+async-task 4.8.0
     Apache-2.0 OR MIT
     https://github.com/smol-rs/async-task
 
@@ -216,7 +216,7 @@ bytemuck_derive 1.12.1
     Zlib OR Apache-2.0 OR MIT
     https://github.com/Lokathor/bytemuck
 
-byteorder 1.5.0
+byteorder 1.5.1
     Unlicense OR MIT
     https://github.com/BurntSushi/byteorder
 
@@ -264,7 +264,7 @@ cipher 0.5.2
     MIT OR Apache-2.0
     https://github.com/RustCrypto/traits
 
-clipboard-win 5.4.3
+clipboard-win 5.5.0
     BSL-1.0
     https://github.com/DoumanAsh/clipboard-win
 
@@ -280,7 +280,7 @@ color_quant 1.1.0
     MIT
     https://github.com/image-rs/color_quant.git
 
-colorchoice 1.0.5
+colorchoice 1.0.6
     MIT OR Apache-2.0
     https://github.com/rust-cli/anstyle.git
 
@@ -368,11 +368,11 @@ ctor 0.10.1
     Apache-2.0 OR MIT
     https://github.com/mmastrac/rust-ctor
 
-ctrlc 3.5.3
+ctrlc 3.5.4
     MIT OR Apache-2.0
     https://github.com/Detegr/rust-ctrlc.git
 
-ctutils 0.4.8
+ctutils 0.4.9
     Apache-2.0 OR MIT
     https://github.com/RustCrypto/utils
 
@@ -568,7 +568,7 @@ futures-io 0.3.34
     MIT OR Apache-2.0
     https://github.com/rust-lang/futures-rs
 
-futures-lite 2.6.1
+futures-lite 2.7.0
     Apache-2.0 OR MIT
     https://github.com/smol-rs/futures-lite
 
@@ -668,7 +668,7 @@ htmlparser 0.2.1
     MIT OR Apache-2.0
     https://github.com/jdrouet/htmlparser.git
 
-http 1.5.0
+http 1.6.0
     MIT OR Apache-2.0
     https://github.com/hyperium/http
 
@@ -780,7 +780,7 @@ image 0.25.10
     MIT OR Apache-2.0
     https://github.com/image-rs/image
 
-image-webp 0.2.4
+image-webp 0.2.5
     MIT OR Apache-2.0
     https://github.com/image-rs/image-webp
 
@@ -812,11 +812,11 @@ itoa 1.0.19
     MIT OR Apache-2.0
     https://github.com/dtolnay/itoa
 
-jiff 1.0.3
+jiff 1.1.0
     Unlicense OR MIT
     https://github.com/BurntSushi/jiff
 
-jiff-core 1.0.2
+jiff-core 1.1.0
     Unlicense OR MIT
     https://github.com/BurntSushi/jiff
 
@@ -896,7 +896,7 @@ lyon_path 1.0.19
     MIT OR Apache-2.0
     https://github.com/nical/lyon
 
-memchr 2.8.3
+memchr 2.8.4
     Unlicense OR MIT
     https://github.com/BurntSushi/memchr
 
@@ -1048,7 +1048,7 @@ ordered-stream 0.2.0
     MIT OR Apache-2.0
     https://github.com/danieldg/ordered-stream
 
-os_pipe 1.2.3
+os_pipe 1.2.4
     MIT
     https://github.com/oconnor663/os_pipe.rs
 
@@ -1068,7 +1068,7 @@ parking_lot_core 0.9.12
     MIT OR Apache-2.0
     https://github.com/Amanieu/parking_lot
 
-parlance 0.1.1
+parlance 0.1.2
     Apache-2.0 OR MIT
     https://github.com/linebender/parley
 
@@ -1124,7 +1124,7 @@ pin-project-internal 1.2.0
     Apache-2.0 OR MIT
     https://github.com/taiki-e/pin-project
 
-pin-project-lite 0.2.18
+pin-project-lite 0.2.19
     Apache-2.0 OR MIT
     https://github.com/taiki-e/pin-project-lite
 
@@ -1144,7 +1144,7 @@ png 0.18.1
     MIT OR Apache-2.0
     https://github.com/image-rs/image-png
 
-polling 3.11.0
+polling 3.12.0
     Apache-2.0 OR MIT
     https://github.com/smol-rs/polling
 
@@ -1236,7 +1236,7 @@ rustix 1.1.6
     Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
     https://github.com/bytecodealliance/rustix
 
-rustls 0.23.46
+rustls 0.23.48
     Apache-2.0 OR ISC OR MIT
     https://github.com/rustls/rustls
 
@@ -1308,7 +1308,7 @@ serde_derive 1.0.229
     MIT OR Apache-2.0
     https://github.com/serde-rs/serde
 
-serde_json 1.0.154
+serde_json 1.0.157
     MIT OR Apache-2.0
     https://github.com/serde-rs/json
 
@@ -1320,7 +1320,7 @@ sha2 0.11.3
     MIT OR Apache-2.0
     https://github.com/RustCrypto/hashes
 
-signal-hook-registry 1.4.8
+signal-hook-registry 1.4.9
     MIT OR Apache-2.0
     https://github.com/vorner/signal-hook
 
@@ -1583,11 +1583,11 @@ untrusted 0.9.0
     ISC
     https://github.com/briansmith/untrusted
 
-ureq 3.5.2
+ureq 3.6.0
     MIT OR Apache-2.0
     https://github.com/algesten/ureq
 
-ureq-proto 0.7.1
+ureq-proto 0.7.2
     MIT OR Apache-2.0
     https://github.com/algesten/ureq-proto
 
@@ -1843,7 +1843,7 @@ x11rb-protocol 0.13.2
     MIT OR Apache-2.0
     https://github.com/psychon/x11rb
 
-xcursor 0.3.11
+xcursor 0.3.12
     MIT
     https://github.com/esposm03/xcursor-rs
 
@@ -3677,7 +3677,7 @@ Apache License
 Apache License 2.0
 
 Used by:
-    accesskit_winit 0.34.2, by The AccessKit contributors
+    accesskit_winit 0.34.3, by The AccessKit contributors
 
 The crates above ship no copy of this licence, so this is its standard
 text. Each one's copyright is held by its authors, named beside it where the
@@ -3900,7 +3900,7 @@ DEALINGS IN THE SOFTWARE.
 Boost Software License 1.0
 
 Used by:
-    clipboard-win 5.4.3, by Douman <douman@gmx.se>
+    clipboard-win 5.5.0, by Douman <douman@gmx.se>
 
 The crates above ship no copy of this licence, so this is its standard
 text. Each one's copyright is held by its authors, named beside it where the
@@ -4816,7 +4816,7 @@ MIT License
 
 Used by:
     atomic-waker 1.1.2
-    futures-lite 2.6.1
+    futures-lite 2.7.0
 
 ===============================================================================
 
@@ -5687,7 +5687,7 @@ MIT License
 
 Used by:
     rustls-native-certs 0.8.5
-    rustls 0.23.46
+    rustls 0.23.48
 
 Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com>
 
@@ -6222,7 +6222,7 @@ SOFTWARE.
 MIT License
 
 Used by:
-    http 1.5.0
+    http 1.6.0
 
 Copyright (c) 2017 http-rs authors
 
@@ -6254,7 +6254,7 @@ DEALINGS IN THE SOFTWARE.
 MIT License
 
 Used by:
-    signal-hook-registry 1.4.8
+    signal-hook-registry 1.4.9
 
 Copyright (c) 2017 tokio-jsonrpc developers
 
@@ -6506,7 +6506,7 @@ DEALINGS IN THE SOFTWARE.
 MIT License
 
 Used by:
-    ahash 0.8.15
+    ahash 0.8.16
 
 Copyright (c) 2018 Tom Kaitchuck
 
@@ -7794,7 +7794,7 @@ DEALINGS IN THE SOFTWARE.
 MIT License
 
 Used by:
-    ctutils 0.4.8
+    ctutils 0.4.9
 
 Copyright (c) 2025-2026 The RustCrypto Project Developers
 
@@ -7897,12 +7897,12 @@ MIT License
 
 Used by:
     annotate-snippets 0.12.18
-    anstream 1.0.0
-    anstyle-parse 1.0.0
-    anstyle-query 1.1.5
-    anstyle-wincon 3.0.11
-    anstyle 1.0.14
-    colorchoice 1.0.5
+    anstream 1.0.1
+    anstyle-parse 1.0.1
+    anstyle-query 1.1.6
+    anstyle-wincon 3.0.12
+    anstyle 1.0.15
+    colorchoice 1.0.6
     env_filter 2.1.0
     env_logger 0.11.12
     is_terminal_polyfill 1.70.2
@@ -8166,7 +8166,7 @@ DEALINGS IN THE SOFTWARE.
 MIT License
 
 Used by:
-    parlance 0.1.1
+    parlance 0.1.2
     parley 0.12.0
     parley_data 0.12.0
 
@@ -8292,7 +8292,7 @@ SOFTWARE.
 MIT License
 
 Used by:
-    ureq-proto 0.7.1
+    ureq-proto 0.7.2
 
 Copyright 2022 Martin Algesten
 
@@ -8686,7 +8686,7 @@ SOFTWARE.
 MIT License
 
 Used by:
-    ureq 3.5.2
+    ureq 3.6.0
 
 MIT License
 
@@ -8827,7 +8827,7 @@ SOFTWARE.
 MIT License
 
 Used by:
-    xcursor 0.3.11
+    xcursor 0.3.12
 
 MIT License
 
@@ -9053,11 +9053,11 @@ MIT License
 
 Used by:
     accesskit 0.25.2, by The AccessKit contributors
-    accesskit_atspi_common 0.21.1, by The AccessKit contributors
-    accesskit_consumer 0.39.2, by The AccessKit contributors
-    accesskit_macos 0.27.2, by The AccessKit contributors
-    accesskit_unix 0.24.1, by The AccessKit contributors
-    accesskit_windows 0.35.2, by The AccessKit contributors
+    accesskit_atspi_common 0.21.2, by The AccessKit contributors
+    accesskit_consumer 0.39.3, by The AccessKit contributors
+    accesskit_macos 0.27.3, by The AccessKit contributors
+    accesskit_unix 0.24.2, by The AccessKit contributors
+    accesskit_windows 0.35.3, by The AccessKit contributors
     block2 0.5.1, by Steven Sheldon, Mads Marquart <mads@marquart.dk>
     block2 0.6.2, by Mads Marquart <mads@marquart.dk>
     dispatch2 0.3.1, by Mads Marquart <mads@marquart.dk>, Mary <mary@mary.zone>
@@ -9253,7 +9253,7 @@ MIT License
 
 Used by:
     fdeflate 0.3.7
-    image-webp 0.2.4
+    image-webp 0.2.5
     image 0.25.10
 
 MIT License
@@ -9407,21 +9407,21 @@ Used by:
     async-executor 1.14.1
     async-io 2.6.0
     async-lock 3.5.0
-    async-process 2.5.0
-    async-signal 0.2.14
-    async-task 4.7.1
+    async-process 2.6.0
+    async-signal 0.2.15
+    async-task 4.8.0
     async-trait 0.1.92
     atomic-waker 1.1.2
     blocking 1.7.0
     concurrent-queue 2.5.0
     countme 3.0.1
-    ctrlc 3.5.3
+    ctrlc 3.5.4
     displaydoc 0.2.7
     endi 1.1.1
     event-listener-strategy 0.5.4
     event-listener 5.4.2
     fastrand 2.5.0
-    futures-lite 2.6.1
+    futures-lite 2.7.0
     itoa 1.0.19
     linux-raw-sys 0.12.1
     linux-raw-sys 0.4.15
@@ -9431,10 +9431,10 @@ Used by:
     ordered-stream 0.2.0
     parking 2.2.1
     pin-project-internal 1.2.0
-    pin-project-lite 0.2.18
+    pin-project-lite 0.2.19
     pin-project 1.2.0
     piper 0.2.5
-    polling 3.11.0
+    polling 3.12.0
     portable-atomic 1.15.0
     proc-macro-crate 3.5.0
     proc-macro2 1.0.107
@@ -9447,7 +9447,7 @@ Used by:
     serde 1.0.229
     serde_core 1.0.229
     serde_derive 1.0.229
-    serde_json 1.0.154
+    serde_json 1.0.157
     serde_repr 0.1.21
     smol_str 0.2.2
     smol_str 0.3.7
@@ -9780,14 +9780,14 @@ MIT License
 
 Used by:
     byteorder-lite 0.1.0
-    byteorder 1.5.0
+    byteorder 1.5.1
     csv-core 0.1.13
     csv 1.4.0
-    jiff-core 1.0.2
+    jiff-core 1.1.0
     jiff-tzdb-platform 1.0.0
     jiff-tzdb 1.0.0
-    jiff 1.0.3
-    memchr 2.8.3
+    jiff 1.1.0
+    memchr 2.8.4
 
 The MIT License (MIT)
 
@@ -10311,7 +10311,7 @@ SOFTWARE.
 MIT License
 
 Used by:
-    os_pipe 1.2.3
+    os_pipe 1.2.4
 
 The MIT License (MIT)
 

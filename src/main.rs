@@ -52,6 +52,17 @@ pub const WEBSITE: &str = env!("CARGO_PKG_HOMEPAGE");
 /// controls point at on Linux.
 pub const APP_ID: &str = "video.patina.Patina";
 
+/// Install `*ring*` as the process-wide `rustls` crypto provider.
+///
+/// `ureq` is built with `rustls-no-provider` so it does not pull `aws-lc-rs`
+/// and CMake into the build; `rustls` 0.23.48 deprecated
+/// `ring::default_provider` for lacking post-quantum key exchange. An error
+/// means another caller already installed a provider, which is fine.
+#[allow(deprecated)]
+pub(crate) fn install_tls_provider() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
 fn main() -> ExitCode {
     let options = match cli::parse(std::env::args().skip(1)) {
         Ok(cli::Command::Run(options)) => options,
@@ -91,6 +102,7 @@ fn main() -> ExitCode {
 
     let default_level = if options.verbose { "debug" } else { "warn" };
     Logger::new(env_logger::Env::default().default_filter_or(default_level)).init();
+    install_tls_provider();
 
     // A Patina already running opens what this one was asked to, and this
     // one is done. Standard input can't be handed over.

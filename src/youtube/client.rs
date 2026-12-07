@@ -87,6 +87,7 @@ impl Client {
     /// `proxy` is as `Preferences::proxy` gives it: None leaves the system's
     /// proxy settings to apply, as they do for yt-dlp, and empty goes direct.
     pub fn new(proxy: Option<&str>) -> Result<Self, Error> {
+        crate::install_tls_provider();
         let tls = ureq::tls::TlsConfig::builder()
             .root_certs(ureq::tls::RootCerts::PlatformVerifier)
             .build();

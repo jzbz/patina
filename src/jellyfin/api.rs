@@ -568,6 +568,7 @@ impl Client {
     /// made), not signed in, trusting `ca_file`'s certificates when the
     /// server has one.
     pub fn new(base: Url, identity: Identity, ca_file: Option<&Path>) -> Result<Self, Error> {
+        crate::install_tls_provider();
         let tls = ureq::tls::TlsConfig::builder()
             .root_certs(root_certs(ca_file)?)
             .build();

@@ -111,10 +111,10 @@ mpv are configured with.
   (ffmpeg-COPYING.LGPLv3 and ffmpeg-COPYING.LGPLv2.1), with the GPLv3's
   that the LGPLv3 builds on (ffmpeg-COPYING.GPLv3) and FFmpeg's
   ffmpeg-LICENSE.md. <https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz>
-- **OpenSSL** 3.5.9, its libssl and libcrypto linked statically into
+- **OpenSSL** 3.5.10, its libssl and libcrypto linked statically into
   libavformat.63.dylib rather than shipped as files of their own: Apache
   License 2.0 (openssl-LICENSE.txt).
-  <https://github.com/openssl/openssl/releases/download/openssl-3.5.9/openssl-3.5.9.tar.gz>
+  <https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz>
 - **libplacebo** 7.387.0, libplacebo.387.dylib, built for OpenGL alone:
   LGPL 2.1 or later (libplacebo-LICENSE).
   <https://github.com/haasn/libplacebo/archive/refs/tags/v7.387.0.tar.gz>.
@@ -133,10 +133,10 @@ mpv are configured with.
   reserved. Its BDF and PCF drivers and fthash, which are compiled in, are
   under an X11-style licence (freetype-bdf-README, freetype-pcf-README).
   <https://download.savannah.gnu.org/releases/freetype/freetype-2.15.0.tar.xz>
-- **HarfBuzz** 15.1.0, libharfbuzz.0.dylib: the "Old MIT" licence
+- **HarfBuzz** 15.2.0, libharfbuzz.0.dylib: the "Old MIT" licence
   (harfbuzz-COPYING); its Universal Shaping Engine table is generated from
   Microsoft's data files, under the MIT licence (harfbuzz-ms-use-COPYING).
-  <https://github.com/harfbuzz/harfbuzz/releases/download/15.1.0/harfbuzz-15.1.0.tar.xz>
+  <https://github.com/harfbuzz/harfbuzz/releases/download/15.2.0/harfbuzz-15.2.0.tar.xz>
 - **GNU FriBidi** 1.0.18, libfribidi.0.dylib: LGPL 2.1 or later
   (fribidi-COPYING).
   <https://github.com/fribidi/fribidi/releases/download/v1.0.18/fribidi-1.0.18.tar.xz>
@@ -147,8 +147,8 @@ mpv are configured with.
   later or the LGPL 2.1 or later, at the recipient's choice, as its source
   files say; uchardet-COPYING is the MPL's text.
   <https://www.freedesktop.org/software/uchardet/releases/uchardet-0.0.8.tar.xz>
-- **dav1d** 1.5.4, libdav1d.7.dylib: BSD 2-Clause (dav1d-COPYING).
-  <https://downloads.videolan.org/pub/videolan/dav1d/1.5.4/dav1d-1.5.4.tar.xz>
+- **dav1d** 1.5.5, libdav1d.7.dylib: BSD 2-Clause (dav1d-COPYING).
+  <https://downloads.videolan.org/pub/videolan/dav1d/1.5.5/dav1d-1.5.5.tar.xz>
 - **libwebp** 1.6.0, libwebp.7.dylib, libwebpmux.3.dylib and
   libsharpyuv.0.dylib: BSD 3-Clause (libwebp-COPYING), with Google's patent
   grant (libwebp-PATENTS).

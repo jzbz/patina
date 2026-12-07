@@ -15,7 +15,7 @@ async-channel = "2.5.0"
 blurhash = "0.2.3"
 csv = "1.4.0"
 csv-core = "0.1.13"
-ctrlc = { version = "3.5.3", features = ["termination"] }
+ctrlc = { version = "3.5.4", features = ["termination"] }
 directories = "6.0.0"
 env_logger = { version = "0.11.12", default-features = false, features = ["auto-color", "humantime"] }
 getrandom = "0.4.3"
@@ -24,15 +24,18 @@ glow = "0.18.0"
 # keep_keyboard in src/window.rs). At Slint's exact version (see src/backend.rs).
 i-slint-core = { version = "=1.19.1", default-features = false }
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
-jiff = "1.0.3"
+jiff = "1.1.0"
 keyring-core = "1.1.0"
 libloading = "0.9.1"
 log = "0.4.35"
 raw-window-handle = "0.6.2"
 rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
 roxmltree = "0.21.2"
+# Explicit ring provider so ureq 3.6's default `rustls` feature does not pull
+# aws-lc-rs and cmake into the build.
+rustls = { version = "0.23.48", default-features = false, features = ["ring"] }
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+serde_json = "1.0.157"
 slint = { version = "1.19.1", default-features = false, features = [
     "std",
     "compat-1-2",
@@ -44,7 +47,7 @@ slint = { version = "1.19.1", default-features = false, features = [
     "unstable-winit-030",
 ] }
 trash = "5.4.0"
-ureq = { version = "3.5.2", default-features = false, features = ["rustls", "platform-verifier", "socks-proxy"] }
+ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "platform-verifier", "socks-proxy"] }
 url = "2.5.9"
 
 [target.'cfg(unix)'.dependencies]
