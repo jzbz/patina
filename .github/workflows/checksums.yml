@@ -94,14 +94,16 @@ jobs:
             exit 1
           fi
 
-          # Every file a Patina release ships, and nothing else: the four
+          # Every file a Patina release ships, and nothing else: the six
           # release.yml attaches and the signed macOS zip uploaded by hand.
           # The likeliest slip is running this before that upload, and a list
-          # of four would look as complete as a list of five. An -unsigned
+          # of six would look as complete as a list of seven. An -unsigned
           # zip attached by mistake stops here too. A release that ships a
           # new file names it here as well as in release.yml.
           expected=(
             "patina-$TAG-aarch64.flatpak"
+            "patina-$TAG-linux-aarch64.tar.gz"
+            "patina-$TAG-linux-x86_64.tar.gz"
             "patina-$TAG-macos-universal.zip"
             "patina-$TAG-windows-x86_64.zip"
             "patina-$TAG-x86_64-setup.exe"

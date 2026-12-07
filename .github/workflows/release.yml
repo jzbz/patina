@@ -3,6 +3,8 @@
 #
 #   patina-<tag>-x86_64.flatpak       Flatpak bundles, one per architecture
 #   patina-<tag>-aarch64.flatpak
+#   patina-<tag>-linux-x86_64.tar.gz  Flatpak /app tree for extra-data repos
+#   patina-<tag>-linux-aarch64.tar.gz
 #   patina-<tag>-x86_64-setup.exe     per-user installer; what winget installs
 #   patina-<tag>-windows-x86_64.zip   the same folder, to unpack and run
 #
@@ -44,11 +46,14 @@
 # comment together. flatpak-builder comes from apt rather than from an action
 # for the same reason.
 #
-# What is deliberately NOT published here is a bare Linux binary. One built
-# on a current distribution needs a glibc newer than Debian, Ubuntu LTS or
-# Fedora ship, and plays with whatever libmpv the host has, whose version and
-# build options differ from one distribution to the next. The Flatpak carries
-# its own runtime and its own libmpv, and is the portable artifact.
+# What is deliberately NOT published here is a bare host Linux binary. One
+# built on a current distribution needs a glibc newer than Debian, Ubuntu LTS
+# or Fedora ship, and plays with whatever libmpv the host has, whose version
+# and build options differ from one distribution to the next. The Flatpak
+# carries its own runtime and its own libmpv, and is the portable artifact;
+# the Linux tarball packs that same /app tree built against
+# org.freedesktop.Platform so extra-data Flatpak repositories (such as
+# FlatPark) can unpack it into the runtime without duplicating the build.
 name: Release
 
 on:
@@ -504,6 +509,27 @@ jobs:
           sha256sum "$NAME"
           ls -lh "$NAME"
 
+      # The same /app tree packed as a tarball for extra-data Flatpak
+      # repositories (such as FlatPark), which unpack an upstream archive into
+      # org.freedesktop.Platform at install time rather than accepting a
+      # .flatpak bundle. Built from the Flatpak staging tree, so it carries
+      # the same libmpv, yt-dlp, yt-dlp-ejs, Deno and notices against the same
+      # runtime ABI at no extra compile cost.
+      - name: Archive
+        run: |
+          set -euo pipefail
+          ROOT="patina-${LABEL}-linux-${{ matrix.arch }}"
+          STAGE=$(mktemp -d)
+          trap 'rm -rf "$STAGE"' EXIT
+          mkdir -p "$STAGE/$ROOT"
+          cp -a build/files/. "$STAGE/$ROOT/"
+          rm -rf "$STAGE/$ROOT/lib/debug" "$STAGE/$ROOT/manifest.json" "$STAGE/$ROOT/share/app-info"
+          rmdir --ignore-fail-on-non-empty "$STAGE/$ROOT/lib" 2>/dev/null || true
+          tar --sort=name --owner=0 --group=0 --numeric-owner \
+            -C "$STAGE" -czf "${ROOT}.tar.gz" "$ROOT"
+          sha256sum "${ROOT}.tar.gz"
+          ls -lh "${ROOT}.tar.gz"
+
       # The bundle the way a user gets it: installed from the file into this
       # runner's user installation, beside the runtime installed above, and
       # run. `--version` needs no display and no session bus, and it starts a
@@ -541,10 +567,59 @@ jobs:
             fi
           done
 
+      # Unpack the Linux tarball the way an extra-data Flatpak does and run it
+      # inside org.freedesktop.Platform to prove libmpv, yt-dlp, yt-dlp-ejs,
+      # Deno and the licence notices all work when relocated under a prefix
+      # other than /app. Unpacked inside $PWD rather than /tmp, because Flatpak
+      # mounts its own private tmpfs over /tmp.
+      - name: Verify the Linux tarball
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          TARBALL="$PWD/patina-${LABEL}-linux-${{ matrix.arch }}.tar.gz"
+          UNPACK="$PWD/.tarball-check"
+          rm -rf "$UNPACK"
+          mkdir -p "$UNPACK"
+          trap 'rm -rf "$UNPACK"' EXIT
+          want=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
+          out=$(flatpak run --user --filesystem="$UNPACK" --filesystem="$PWD:ro" \
+            --command=sh "org.freedesktop.Platform//$RUNTIME_VERSION" -c "
+              set -eu
+              cd '$UNPACK'
+              bsdtar --strip-components=1 -xzf '$TARBALL'
+              export LD_LIBRARY_PATH=\"\$PWD/lib\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}\"
+              export PATH=\"\$PWD/bin:\$PATH\"
+              py_site=\$(ls -d \"\$PWD\"/lib/python*/site-packages 2>/dev/null | head -n 1 || true)
+              if [ -n \"\$py_site\" ]; then
+                export PYTHONPATH=\"\$py_site\${PYTHONPATH:+:\$PYTHONPATH}\"
+              fi
+              ./bin/patina --version
+              ./bin/yt-dlp --version >/dev/null
+              ./bin/deno --version >/dev/null
+              python3 -c 'import yt_dlp_ejs'
+            ")
+          echo "$out"
+          if [ "$(head -n 1 <<<"$out")" != "patina $want" ]; then
+            echo "::error::the Linux tarball reports itself as '$(head -n 1 <<<"$out")', not 'patina $want'"
+            exit 1
+          fi
+          if ! grep -q '^mpv ' <<<"$out" || grep -q 'without Lua' <<<"$out"; then
+            echo "::error::the Linux tarball's libmpv did not start, or was built without Lua"
+            exit 1
+          fi
+          for notice in THIRD-PARTY.md THIRD-PARTY-rust.txt; do
+            if ! cmp -s "packaging/$notice" "$UNPACK/share/licenses/video.patina.Patina/$notice"; then
+              echo "::error::the Linux tarball does not carry packaging/$notice"
+              exit 1
+            fi
+          done
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: flatpak-${{ matrix.arch }}
-          path: patina-${{ env.LABEL }}-${{ matrix.arch }}.flatpak
+          path: |
+            patina-${{ env.LABEL }}-${{ matrix.arch }}.flatpak
+            patina-${{ env.LABEL }}-linux-${{ matrix.arch }}.tar.gz
           if-no-files-found: error
 
   # The Windows folder's ffmpeg.exe, built from FFmpeg's source by
@@ -1794,11 +1869,14 @@ jobs:
           set -euo pipefail
           export LC_ALL=C
 
-          # Exactly the four files CI attaches, under the names the cask, the
-          # winget manifests and checksums.yml expect: a build that produced
-          # one more or one fewer is something to look at, not to publish.
+          # Exactly the six files CI attaches, under the names the cask, the
+          # winget manifests, FlatPark and checksums.yml expect: a build that
+          # produced one more or one fewer is something to look at, not to
+          # publish.
           expected=(
             "patina-$TAG-aarch64.flatpak"
+            "patina-$TAG-linux-aarch64.tar.gz"
+            "patina-$TAG-linux-x86_64.tar.gz"
             "patina-$TAG-windows-x86_64.zip"
             "patina-$TAG-x86_64-setup.exe"
             "patina-$TAG-x86_64.flatpak"
