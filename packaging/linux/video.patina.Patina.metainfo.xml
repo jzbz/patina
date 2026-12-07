@@ -192,6 +192,17 @@
     <!-- Each release is added here, newest first, dated the day of its tag,
          before tagging: release.yml's version job refuses a tag that has no
          release here. -->
+    <release version="0.2.1" date="2026-12-07">
+      <url type="details">https://github.com/jzbz/patina/releases/tag/v0.2.1</url>
+      <description>
+        <p>
+          Updates Rust dependencies (including ureq 3.6.0 and rustls 0.23.48),
+          bundled yt-dlp (2026.12.06) and yt-dlp-ejs (0.9.0), and macOS libmpv
+          libraries (OpenSSL 3.5.10, HarfBuzz 15.2.0, dav1d 1.5.5), and adds
+          Linux release tarballs and a Nix flake.
+        </p>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-12-01">
       <url type="details">https://github.com/jzbz/patina/releases/tag/v0.2.0</url>
       <description>
