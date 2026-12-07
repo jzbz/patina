@@ -355,7 +355,7 @@ modules:
     sources:
       - type: git
         url: https://github.com/jzbz/patina.git
-        tag: v0.2.0
+        tag: v0.2.1
         # Pinned alongside the tag so a tag that is later moved cannot change
         # what is built. Both have to be updated together on a release.
         #
@@ -368,5 +368,5 @@ modules:
         # these two beside it, so all three keep the same indentation. What is
         # written here is corrected to the tag's own commit immediately after
         # tagging.
-        commit: f3becebec1f11e612c7bb1120df4993b0ad4b5b5
+        commit: 31662c189e0e8721240eb7378d51f9e1950463e4
       - cargo-sources.json
