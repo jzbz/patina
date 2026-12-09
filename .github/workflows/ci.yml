@@ -29,7 +29,7 @@ concurrency:
 #
 # Actions are pinned by commit SHA, not by tag: a tag is mutable, so whoever
 # controls the action's repository could change what runs here after the
-# fact. Dependabot keeps the SHAs current (.github/dependabot.yml).
+# fact. Bump the SHAs and trailing version comments by hand.
 permissions:
   contents: read
 

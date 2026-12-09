@@ -39,8 +39,7 @@
 # SHA256SUMS covers whatever CI produced, so signing cannot catch an action
 # that changed under its tag: whatever upload-artifact carries out of a
 # build, download-artifact hands to the one job here holding a token that
-# can write to a release. Dependabot proposes newer versions
-# (.github/dependabot.yml); by hand, moving to one means resolving its tag to
+# can write to a release. Moving to a newer version means resolving its tag to
 # the commit it names (`gh api repos/actions/<name>/git/ref/tags/<tag>`,
 # following an annotated tag through git/tags/) and changing the SHA and the
 # comment together. flatpak-builder comes from apt rather than from an action
