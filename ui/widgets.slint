@@ -1,5 +1,23 @@
 import { Theme } from "theme.slint";
 
+// HiDPI-smooth vector circles rasterized via Slint's resvg pipeline, avoiding
+// femtovg's half-pixel fringe stair-stepping on small circular Rectangles.
+export component SmoothCircle inherits Image {
+    in property <color> fill-color: white;
+    accessible-role: none;
+    source: @image-url("icons/circle-fill.svg");
+    image-fit: contain;
+    colorize: root.fill-color;
+}
+
+export component SmoothRing inherits Image {
+    in property <color> ring-color: white;
+    accessible-role: none;
+    source: @image-url("icons/circle-ring.svg");
+    image-fit: contain;
+    colorize: root.ring-color;
+}
+
 // Formats seconds as m:ss or h:mm:ss.
 export global Format {
     pure function pad(value: int) -> string {
@@ -231,9 +249,15 @@ export component Slider inherits Rectangle {
         width: root.knob-size;
         height: root.knob-size;
         border-radius: self.height / 2;
-        background: root.enabled ? Theme.knob : #ffffff80;
+        background: transparent;
         drop-shadow-blur: 3px;
         drop-shadow-color: #00000066;
+
+        SmoothCircle {
+            width: parent.width;
+            height: parent.height;
+            fill-color: root.enabled ? Theme.knob : #ffffff80;
+        }
     }
 
     touch := TouchArea {
@@ -341,9 +365,14 @@ export component SeekBar inherits Rectangle {
         width: self.halo;
         height: self.halo;
         border-radius: self.halo / 2;
-        background: root.enabled && root.active ? Theme.accent-soft : transparent;
+        background: transparent;
         animate width, height { duration: 120ms; easing: ease-out; }
-        animate background { duration: 120ms; }
+
+        if root.enabled && root.active: SmoothCircle {
+            width: parent.width;
+            height: parent.height;
+            fill-color: Theme.accent-soft;
+        }
 
         Rectangle {
             property <length> dot: root.active ? 11px : 9px;
@@ -352,10 +381,16 @@ export component SeekBar inherits Rectangle {
             width: self.dot;
             height: self.dot;
             border-radius: self.dot / 2;
-            background: root.enabled ? Theme.knob : #ffffff80;
+            background: transparent;
             drop-shadow-blur: 4px;
             drop-shadow-color: #00000080;
             animate width, height { duration: 120ms; easing: ease-out; }
+
+            SmoothCircle {
+                width: parent.width;
+                height: parent.height;
+                fill-color: root.enabled ? Theme.knob : #ffffff80;
+            }
         }
     }
 
@@ -446,10 +481,16 @@ export component Switch inherits Rectangle {
         width: 16px;
         height: 16px;
         border-radius: 8px;
-        background: root.enabled ? white : #ffffff80;
+        background: transparent;
         drop-shadow-blur: 2px;
         drop-shadow-color: #00000059;
         animate x { duration: 120ms; easing: ease-out; }
+
+        SmoothCircle {
+            width: parent.width;
+            height: parent.height;
+            fill-color: root.enabled ? white : #ffffff80;
+        }
     }
 
     TouchArea {
@@ -602,14 +643,13 @@ export component Spinner inherits Rectangle {
     height: root.size;
     property <float> turn: mod(animation-tick() / 900ms, 1);
 
-    for index in 8: Rectangle {
+    for index in 8: SmoothCircle {
         property <angle> angle: index * 45deg;
         x: root.width / 2 + cos(self.angle) * root.size * 0.33 - self.width / 2;
         y: root.height / 2 + sin(self.angle) * root.size * 0.33 - self.height / 2;
         width: root.size * 0.14;
         height: self.width;
-        border-radius: self.width / 2;
-        background: white;
+        fill-color: white;
         opacity: 0.2 + 0.8 * mod(index / 8 - root.turn + 1, 1);
     }
 }

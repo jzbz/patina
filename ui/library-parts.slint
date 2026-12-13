@@ -3,7 +3,7 @@
 
 import { LineEdit } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { IconButton, TextButton } from "widgets.slint";
+import { IconButton, TextButton, SmoothCircle, SmoothRing } from "widgets.slint";
 import { Library, LibraryCard, LibraryRow, LibraryChoice } from "library-model.slint";
 import { YouTube } from "youtube-model.slint";
 
@@ -279,10 +279,15 @@ export component Badge inherits Rectangle {
     width: root.count > 0 ? max(20px, number.preferred-width + 12px) : 20px;
     height: 20px;
     border-radius: 10px;
-    background: Theme.accent;
+    background: root.count > 0 ? Theme.accent : transparent;
     drop-shadow-blur: 4px;
     drop-shadow-color: #00000066;
 
+    if root.count == 0: SmoothCircle {
+        width: parent.width;
+        height: parent.height;
+        fill-color: Theme.accent;
+    }
     if root.count == 0: Image {
         source: @image-url("icons/check.svg");
         width: 12px;
@@ -365,13 +370,22 @@ export component PlayOverlay inherits Rectangle {
     width: root.size;
     height: root.size;
     border-radius: root.size / 2;
-    background: touch.pressed ? Theme.accent-pressed : touch.has-hover ? Theme.accent : #000000b0;
-    border-width: 1px;
-    border-color: touch.has-hover || touch.pressed ? transparent : #ffffff24;
+    background: transparent;
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => {
         root.clicked();
+    }
+
+    SmoothCircle {
+        width: parent.width;
+        height: parent.height;
+        fill-color: touch.pressed ? Theme.accent-pressed : touch.has-hover ? Theme.accent : #000000b0;
+    }
+    if !touch.has-hover && !touch.pressed: SmoothRing {
+        width: parent.width;
+        height: parent.height;
+        ring-color: #ffffff24;
     }
 
     Image {

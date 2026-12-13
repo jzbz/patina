@@ -2,7 +2,7 @@
 // share. Rust's controller fills them (src/youtube/view.rs).
 
 import { Theme } from "theme.slint";
-import { IconButton, TextButton } from "widgets.slint";
+import { IconButton, TextButton, SmoothCircle, SmoothRing } from "widgets.slint";
 import { YouTube, YouTubeCard, YouTubeChannel } from "youtube-model.slint";
 import { LibraryUi, Artwork, Avatar, Badge, KeyFocus, PlayOverlay, ProgressStrip } from "library-parts.slint";
 
@@ -93,13 +93,22 @@ component ImageAction inherits Rectangle {
     width: 28px;
     height: 28px;
     border-radius: 14px;
-    background: touch.pressed ? Theme.accent-pressed : touch.has-hover || root.active ? Theme.accent : #000000b0;
-    border-width: 1px;
-    border-color: touch.has-hover || touch.pressed || root.active ? transparent : #ffffff24;
+    background: transparent;
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => {
         root.clicked();
+    }
+
+    SmoothCircle {
+        width: parent.width;
+        height: parent.height;
+        fill-color: touch.pressed ? Theme.accent-pressed : touch.has-hover || root.active ? Theme.accent : #000000b0;
+    }
+    if !touch.has-hover && !touch.pressed && !root.active: SmoothRing {
+        width: parent.width;
+        height: parent.height;
+        ring-color: #ffffff24;
     }
 
     Image {
@@ -276,7 +285,12 @@ export component VideoCard inherits Rectangle {
             width: 20px;
             height: 20px;
             border-radius: 10px;
-            background: #000000c8;
+            background: transparent;
+            SmoothCircle {
+                width: parent.width;
+                height: parent.height;
+                fill-color: #000000c8;
+            }
             Image {
                 source: @image-url("icons/download.svg");
                 width: 12px;
