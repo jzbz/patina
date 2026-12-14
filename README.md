@@ -129,6 +129,18 @@ flatpak remote-add flatpark https://dl.flatpark.org/flatpark.flatpakrepo
 flatpak install flatpark video.patina.Patina
 ```
 
+On Nix and NixOS, install the tagged release from the
+[`jzbz/nur`](https://github.com/jzbz/nur) flake, which puts `mpv`, `yt-dlp`,
+`ffmpeg` and `deno` on Patina's path (`github:jzbz/patina` builds `master` from
+this repository's `flake.nix`, and `nix develop` opens a development shell):
+
+```bash
+nix profile install github:jzbz/nur#patina
+```
+
+With [NUR](https://github.com/nix-community/NUR) configured in NixOS or Home
+Manager, the same package is `pkgs.nur.repos.jz.patina`.
+
 Each [release on GitHub](https://github.com/jzbz/patina/releases/latest)
 also carries:
 
