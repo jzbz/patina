@@ -11,6 +11,8 @@ use crate::settings::Preferences;
 /// shorter than this is dropped, and near its end the button goes, so that
 /// a seek to the end (which may land a frame short) doesn't bring it back.
 const LEAST_LEFT: f64 = 1.0;
+/// Maximum number of segments kept for one playback item.
+const MAX_SEGMENTS: usize = 1_024;
 
 /// What a window does while a kind of segment plays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,6 +117,7 @@ impl Segments {
                     .map_or(segment.end(), |duration| segment.end().min(duration)),
             })
             .filter(|span| span.end - span.start >= LEAST_LEFT)
+            .take(MAX_SEGMENTS)
             .collect();
         spans.sort_by(|a, b| a.start.total_cmp(&b.start).then(b.end.total_cmp(&a.end)));
         Self {
@@ -132,12 +135,29 @@ impl Segments {
     /// without asking: still one playback for the user, a span they went
     /// back into isn't skipped again, wherever the reload picks up.
     pub fn keep_skipped(&mut self, before: &Segments) {
+        let prior: Vec<&Span> = before
+            .spans
+            .iter()
+            .zip(&before.skipped)
+            .filter_map(|(span, &was)| was.then_some(span))
+            .collect();
+        if prior.is_empty() {
+            return;
+        }
+        let mut start = 0usize;
         for (span, skipped) in self.spans.iter().zip(self.skipped.iter_mut()) {
-            *skipped |= before
-                .spans
-                .iter()
-                .zip(&before.skipped)
-                .any(|(old, &was)| was && same(old, span));
+            while start < prior.len() && prior[start].start + 0.01 < span.start {
+                start += 1;
+            }
+            for old in &prior[start..] {
+                if old.start > span.start + 0.01 {
+                    break;
+                }
+                if same(old, span) {
+                    *skipped = true;
+                    break;
+                }
+            }
         }
     }
 

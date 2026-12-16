@@ -104,15 +104,15 @@ pub fn parent_directory(path: &str) -> String {
         .parent()
         .map(|parent| parent.to_string_lossy().into_owned())
         .unwrap_or_default();
-    match directories::BaseDirs::new() {
-        Some(dirs) => {
-            let home = dirs.home_dir().to_string_lossy().into_owned();
-            match parent.strip_prefix(&home) {
-                Some(rest) if !home.is_empty() => format!("~{rest}"),
-                _ => parent,
-            }
-        }
-        None => parent,
+    static HOME_DIR: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let home = HOME_DIR.get_or_init(|| {
+        directories::BaseDirs::new()
+            .map(|dirs| dirs.home_dir().to_string_lossy().into_owned())
+            .unwrap_or_default()
+    });
+    match parent.strip_prefix(home.as_str()) {
+        Some(rest) if !home.is_empty() => format!("~{rest}"),
+        _ => parent,
     }
 }
 

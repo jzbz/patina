@@ -1189,29 +1189,36 @@ impl Client {
     /// without that permission with 403, and an item that isn't a file of
     /// its own (a folder, a stream from elsewhere, a disc's folder) with
     /// 400.
+    #[cfg(test)]
     pub fn download(&self, id: &str) -> Result<Download, Error> {
+        self.download_with_stop(id, None)
+    }
+
+    /// Like [`Client::download`], also checking `stop` while reading any
+    /// diagnostic non-2xx error body so cancellation is never wedged.
+    pub fn download_with_stop(
+        &self,
+        id: &str,
+        stop: Option<&std::sync::atomic::AtomicBool>,
+    ) -> Result<Download, Error> {
         let url = self.url(&format!("/Items/{}/Download", segment(id)), &[]);
         let (mut response, url) =
             self.exchange("GET", url, None, Follow::SameServer, false, true)?;
         let status = response.status().as_u16();
         if !(200..=299).contains(&status) {
-            // What the error says, which is short; a body that can't be
-            // read says nothing.
-            let body = response
-                .body_mut()
-                .with_config()
-                .limit(64 * 1024)
-                .read_to_vec()
-                .unwrap_or_default();
-            let error = match (Reply { status, body, url }).check() {
-                Err(Error::Forbidden) => {
-                    Error::NoDownload("The server doesn't allow this account to download.")
+            let error = match status {
+                400 => Error::NoDownload("The server doesn't offer this for download."),
+                401 => Error::Unauthorized,
+                403 => Error::NoDownload("The server doesn't allow this account to download."),
+                404 => Error::NotFound,
+                _ => {
+                    let body =
+                        read_error_body(&mut response, 64 * 1024, Duration::from_secs(2), stop);
+                    match (Reply { status, body, url }).check() {
+                        Err(error) => error,
+                        Ok(_) => Error::Server(status, String::new()),
+                    }
                 }
-                Err(Error::Server(400, _)) => {
-                    Error::NoDownload("The server doesn't offer this for download.")
-                }
-                Err(error) => error,
-                Ok(_) => Error::Server(status, String::new()),
             };
             return Err(error);
         }
@@ -1386,18 +1393,102 @@ impl Client {
     }
 
     /// Whether `url` is under this client's address: HTTP(S) without userinfo,
-    /// on its server, and below its base path.
+    /// on its server, and below its base path without encoded path separators
+    /// or traversal segments.
     fn serves(&self, url: &Url) -> bool {
         let base = self.base.path().trim_end_matches('/');
+        let path = url.path();
         matches!(url.scheme(), "http" | "https")
             && url.username().is_empty()
             && url.password().is_none()
             && auth::same_server(&self.base, url)
-            && url
-                .path()
+            && !has_encoded_traversal(path)
+            && path
                 .strip_prefix(base)
                 .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
     }
+}
+
+/// Rejects percent-encoded path separators (`%2f`, `%5c`), literal backslashes,
+/// and percent-encoded dot-traversal segments (`%2e`, `%2e%2e`, `.%2e`, `%2e.`)
+/// so subpath isolation holds behind path-decoding reverse proxies.
+fn has_encoded_traversal(path: &str) -> bool {
+    if path.contains('\\') {
+        return true;
+    }
+    let bytes = path.as_bytes();
+    for i in 0..bytes.len().saturating_sub(2) {
+        if bytes[i] == b'%' {
+            let pair = [
+                bytes[i + 1].to_ascii_lowercase(),
+                bytes[i + 2].to_ascii_lowercase(),
+            ];
+            if matches!(&pair, b"2f" | b"5c") {
+                return true;
+            }
+        }
+    }
+    for segment in path.split('/') {
+        if segment.contains('%') {
+            let mut decoded = String::with_capacity(segment.len());
+            let mut idx = 0;
+            let seg = segment.as_bytes();
+            while idx < seg.len() {
+                if seg[idx] == b'%'
+                    && idx + 2 < seg.len()
+                    && seg[idx + 1] == b'2'
+                    && seg[idx + 2].eq_ignore_ascii_case(&b'e')
+                {
+                    decoded.push('.');
+                    idx += 3;
+                } else {
+                    decoded.push(seg[idx] as char);
+                    idx += 1;
+                }
+            }
+            if matches!(decoded.as_str(), "." | "..") {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Reads a bounded diagnostic error body with a wall-clock deadline and
+/// optional cancellation flag.
+fn read_error_body(
+    response: &mut ureq::http::Response<ureq::Body>,
+    limit: usize,
+    timeout: Duration,
+    stop: Option<&std::sync::atomic::AtomicBool>,
+) -> Vec<u8> {
+    if stop.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::SeqCst)) {
+        return Vec::new();
+    }
+    if response
+        .headers()
+        .get("content-length")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        == Some(0)
+    {
+        return Vec::new();
+    }
+    let deadline = std::time::Instant::now() + timeout;
+    let mut reader = response.body_mut().as_reader();
+    let mut body = Vec::new();
+    let mut chunk = [0u8; 4096];
+    while body.len() < limit && std::time::Instant::now() < deadline {
+        if stop.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::SeqCst)) {
+            break;
+        }
+        let room = (limit - body.len()).min(chunk.len());
+        match std::io::Read::read(&mut reader, &mut chunk[..room]) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => body.extend_from_slice(&chunk[..n]),
+        }
+    }
+    body
 }
 
 /// `url` with the query parameter `name` (in any case) set to `value`, the
@@ -2378,6 +2469,22 @@ mod tests {
             Some("b")
         );
         assert_eq!(token("https://example.org/jfx/Items/1"), None);
+        // Encoded separators and dot-traversal segments must not escape `/jf`.
+        for bad in [
+            "https://example.org/jf/..%2fadmin",
+            "https://example.org/jf/..%2Fadmin",
+            "https://example.org/jf/..%5cadmin",
+            "https://example.org/jf/%2e%2e/admin",
+            "https://example.org/jf/%2E%2E/admin",
+            "https://example.org/jf/.%2e/admin",
+            "https://example.org/jf/%2e./admin",
+            "https://example.org/jf/%2e%2e%2fadmin",
+        ] {
+            assert_eq!(token(bad), None, "must reject traversal URL: {bad}");
+        }
+        assert!(has_encoded_traversal("/jf/%2e/admin"));
+        assert!(has_encoded_traversal("/jf/%2e%2e/admin"));
+        assert!(!has_encoded_traversal("/jf/Items/a%20b/Download"));
         assert_eq!(token("https://example.org:8443/jf/Items/1"), None);
     }
 

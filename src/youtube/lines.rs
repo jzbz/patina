@@ -97,6 +97,12 @@ impl PageLines {
         }
     }
 
+    /// Borrows all lines without cloning them, for sight calculation and
+    /// range-restricted image updates.
+    pub fn with_lines<R>(&self, f: impl FnOnce(&[YouTubeLine]) -> R) -> R {
+        f(&self.lines.borrow())
+    }
+
     pub fn set_vec(&self, lines: Vec<YouTubeLine>) {
         *self.lines.borrow_mut() = lines;
         self.all.reset();

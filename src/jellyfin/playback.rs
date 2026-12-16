@@ -199,7 +199,16 @@ impl Failure {
 /// What the load hook made of the entry being opened, waiting for the
 /// window: written before mpv goes on, and read once mpv has opened the
 /// file or failed to, so the two can't pass each other.
-pub type Resolved = Arc<Mutex<Option<(String, Result<Playing, Failure>)>>>;
+#[derive(Debug)]
+pub struct ResolvedEntry {
+    pub entry: String,
+    pub result: Result<Playing, Failure>,
+    /// The client that attempted the request when a server request failed,
+    /// so `Session::unauthorized` checks the token that actually failed.
+    pub client: Option<Client>,
+}
+
+pub type Resolved = Arc<Mutex<Option<ResolvedEntry>>>;
 
 /// What the load hook's thread is given for a Jellyfin entry.
 #[derive(Clone)]
@@ -451,19 +460,30 @@ pub fn prepare(mpv: &Mpv, entry: &str, hook: &Hook, reload: Option<Reload>) {
         .ok()
         .and_then(|path| path.as_str().map(|path| !path.is_empty()))
         .unwrap_or(false);
-    let result = if listed {
-        Err(Failure::Listed)
+    let (result, client) = if listed {
+        (Err(Failure::Listed), None)
     } else {
-        resolve_while_wanted(mpv, entry, hook, reload)
-            .and_then(|plan| apply(mpv, &plan.options).map(|()| plan.playing))
+        match resolve_while_wanted(mpv, entry, hook, reload) {
+            Ok(plan) => match apply(mpv, &plan.options) {
+                Ok(()) => (Ok(plan.playing), None),
+                Err(failure) => (Err(failure), None),
+            },
+            Err(boxed) => {
+                let (failure, client) = *boxed;
+                (Err(failure), client)
+            }
+        }
     };
     match &result {
         Err(Failure::Abandoned) => log::debug!("not waiting for the server: {entry}"),
         Err(failure) => log::warn!("not playing {entry}: {failure:?}"),
         Ok(_) => {}
     }
-    *hook.resolved.lock().unwrap_or_else(PoisonError::into_inner) =
-        Some((entry.to_owned(), result));
+    *hook.resolved.lock().unwrap_or_else(PoisonError::into_inner) = Some(ResolvedEntry {
+        entry: entry.to_owned(),
+        result,
+        client,
+    });
 }
 
 /// `resolve`, on a thread of its own, given up on once mpv no longer wants
@@ -475,7 +495,7 @@ fn resolve_while_wanted(
     entry: &str,
     hook: &Hook,
     reload: Option<Reload>,
-) -> Result<Plan, Failure> {
+) -> Result<Plan, Box<(Failure, Option<Client>)>> {
     let wanted = current_entry(mpv);
     let (sender, receiver) = std::sync::mpsc::channel();
     let spawned = std::thread::Builder::new()
@@ -497,11 +517,11 @@ fn resolve_while_wanted(
             Ok(result) => return result,
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                 if current_entry(mpv) != wanted {
-                    return Err(Failure::Abandoned);
+                    return Err(Box::new((Failure::Abandoned, None)));
                 }
             }
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                return Err(Failure::Abandoned);
+                return Err(Box::new((Failure::Abandoned, None)));
             }
         }
     }
@@ -543,17 +563,24 @@ fn choice_for(entry: &str, hook: &Hook, reload: Option<&Reload>) -> Choice {
 }
 
 /// Asks the server about an entry and plans its playback. Blocks.
-fn resolve(entry: &str, hook: &Hook, reload: Option<&Reload>) -> Result<Plan, Failure> {
-    let (server_id, item_id) = session::parse_entry(entry).ok_or(Failure::NoSource)?;
+fn resolve(
+    entry: &str,
+    hook: &Hook,
+    reload: Option<&Reload>,
+) -> Result<Plan, Box<(Failure, Option<Client>)>> {
+    let (server_id, item_id) =
+        session::parse_entry(entry).ok_or_else(|| Box::new((Failure::NoSource, None)))?;
     let server = hook
         .servers
         .wait_for(server_id, SIGN_IN_WAIT)
-        .ok_or(Failure::SignedOut)?;
+        .ok_or_else(|| Box::new((Failure::SignedOut, None)))?;
     let client = &server.client;
     // Asked each time, for the resume position as it is now and for what
     // the media controls show; an entry from History or Recent, or one the
     // registry dropped, is known only from this.
-    let item = client.item(item_id).map_err(Failure::Request)?;
+    let item = client
+        .item(item_id)
+        .map_err(|error| Box::new((Failure::Request(error), Some(client.clone()))))?;
     let info = match take_known(&hook.registry, entry) {
         Some(info) => info,
         None => {
@@ -587,8 +614,9 @@ fn resolve(entry: &str, hook: &Hook, reload: Option<&Reload>) -> Result<Plan, Fa
     };
     let answer = client
         .playback_info(item_id, &asked.request(client.user_id(), &hook.rules))
-        .map_err(Failure::Request)?;
+        .map_err(|error| Box::new((Failure::Request(error), Some(client.clone()))))?;
     plan(client, server.ca_file.as_deref(), &asked, answer)
+        .map_err(|failure| Box::new((failure, Some(client.clone()))))
 }
 
 fn is_audio(item: &BaseItemDto) -> bool {

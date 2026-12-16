@@ -93,6 +93,8 @@ props! {
     Fullscreen => "fullscreen",
     Ontop => "ontop",
     WindowScale => "window-scale",
+    SavePositionOnQuit => "save-position-on-quit",
+    ScriptOpts => "script-opts",
 }
 
 #[cfg(test)]

@@ -354,6 +354,8 @@ pub struct PlaybackState {
     pub fullscreen: bool,
     pub ontop: bool,
     pub window_scale: f64,
+    pub save_position_on_quit: Option<bool>,
+    pub script_opts: Option<Vec<(String, String)>>,
 }
 
 impl Default for PlaybackState {
@@ -428,6 +430,8 @@ impl Default for PlaybackState {
             fullscreen: false,
             ontop: false,
             window_scale: 1.0,
+            save_position_on_quit: None,
+            script_opts: None,
         }
     }
 }
@@ -646,6 +650,17 @@ impl PlaybackState {
             Prop::Fullscreen => set(&mut self.fullscreen, flag(value)),
             Prop::Ontop => set(&mut self.ontop, flag(value)),
             Prop::WindowScale => set(&mut self.window_scale, value.as_f64().unwrap_or(1.0)),
+            Prop::SavePositionOnQuit => set(&mut self.save_position_on_quit, Some(flag(value))),
+            Prop::ScriptOpts => {
+                let map = match value {
+                    Node::Map(map) => map
+                        .iter()
+                        .filter_map(|(key, value)| Some((key.clone(), value.as_str()?.to_owned())))
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                set(&mut self.script_opts, Some(map))
+            }
         }
     }
 

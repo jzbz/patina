@@ -6,6 +6,8 @@
 //! as they come; callers cache them.
 
 use crate::mpv::{Event, Mpv, Node};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -18,16 +20,26 @@ pub struct Probe {
     pub audio_only: bool,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub enum Outcome {
+    Done(Option<Probe>),
+    /// Skipped because a newer playlist generation superseded the request.
+    Skipped,
+}
+
 pub struct Prober {
-    requests: async_channel::Sender<String>,
+    requests: async_channel::Sender<(u64, String)>,
+    generation: Arc<AtomicU64>,
 }
 
 impl Prober {
     /// Starts the prober; results arrive on the returned receiver as
-    /// `(path, probe)`, with `None` for files that could not be read.
-    pub fn start() -> (Self, async_channel::Receiver<(String, Option<Probe>)>) {
-        let (requests, queue) = async_channel::unbounded::<String>();
+    /// `(path, outcome)`.
+    pub fn start() -> (Self, async_channel::Receiver<(String, Outcome)>) {
+        let (requests, queue) = async_channel::unbounded::<(u64, String)>();
         let (results, receiver) = async_channel::unbounded();
+        let generation = Arc::new(AtomicU64::new(0));
+        let worker_gen = Arc::clone(&generation);
         let spawned = std::thread::Builder::new()
             .name("probe".into())
             .spawn(move || {
@@ -38,9 +50,13 @@ impl Prober {
                         return;
                     }
                 };
-                while let Ok(path) = queue.recv_blocking() {
-                    let probe = probe(&mpv, &path);
-                    if results.send_blocking((path, probe)).is_err() {
+                while let Ok((req_gen, path)) = queue.recv_blocking() {
+                    let outcome = if req_gen < worker_gen.load(Ordering::Relaxed) {
+                        Outcome::Skipped
+                    } else {
+                        probe(&mpv, &path, req_gen, &worker_gen)
+                    };
+                    if results.send_blocking((path, outcome)).is_err() {
                         break;
                     }
                 }
@@ -49,11 +65,24 @@ impl Prober {
         if let Err(error) = spawned {
             log::warn!("could not start the prober: {error}");
         }
-        (Self { requests }, receiver)
+        (
+            Self {
+                requests,
+                generation,
+            },
+            receiver,
+        )
+    }
+
+    /// Bumps the generation counter so any queued requests from earlier
+    /// playlists are skipped immediately.
+    pub fn next_generation(&self) -> u64 {
+        self.generation.fetch_add(1, Ordering::Relaxed) + 1
     }
 
     pub fn request(&self, path: &str) {
-        let _ = self.requests.try_send(path.to_owned());
+        let req_gen = self.generation.load(Ordering::Relaxed);
+        let _ = self.requests.try_send((req_gen, path.to_owned()));
     }
 }
 
@@ -87,22 +116,32 @@ fn headless() -> Result<Mpv, String> {
     builder.initialize().map_err(|error| error.to_string())
 }
 
-fn probe(mpv: &Mpv, path: &str) -> Option<Probe> {
-    mpv.command(&["loadfile", path, "replace"]).ok()?;
+fn probe(mpv: &Mpv, path: &str, req_gen: u64, current: &AtomicU64) -> Outcome {
+    if mpv.command(&["loadfile", path, "replace"]).is_err() {
+        return Outcome::Done(None);
+    }
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
+        if req_gen < current.load(Ordering::Relaxed) {
+            let _ = mpv.command(&["stop"]);
+            return Outcome::Skipped;
+        }
         if Instant::now() > deadline {
             log::debug!("timed out reading {path}");
             let _ = mpv.command(&["stop"]);
-            return None;
+            return Outcome::Done(None);
         }
-        match mpv.wait_event(0.5) {
+        match mpv.wait_event(0.2) {
             Some(Event::FileLoaded) => break,
-            Some(Event::EndFile { error: Some(_), .. }) => return None,
+            Some(Event::EndFile { error: Some(_), .. }) => return Outcome::Done(None),
             _ => {}
         }
     }
-    let duration = mpv.get_property("duration").ok()?.as_f64().unwrap_or(0.0);
+    let Ok(duration) = mpv.get_property("duration") else {
+        let _ = mpv.command(&["stop"]);
+        return Outcome::Done(None);
+    };
+    let duration = duration.as_f64().unwrap_or(0.0);
     let metadata = mpv.get_property("metadata").unwrap_or_default();
     let tag = |keys: &[&str]| match &metadata {
         Node::Map(entries) => entries
@@ -126,7 +165,7 @@ fn probe(mpv: &Mpv, path: &str) -> Option<Probe> {
         audio_only,
     };
     let _ = mpv.command(&["stop"]);
-    Some(probe)
+    Outcome::Done(Some(probe))
 }
 
 #[cfg(test)]
@@ -164,7 +203,9 @@ mod tests {
         prober.request(&path.to_string_lossy());
         prober.request(&dir.join("missing.mkv").to_string_lossy());
         let (_, first) = results.recv_blocking().unwrap();
-        let first = first.unwrap();
+        let Outcome::Done(Some(first)) = first else {
+            panic!("expected probe result, got {first:?}");
+        };
         assert!(
             (first.duration - 3.0).abs() < 0.1,
             "duration {}",
@@ -176,7 +217,7 @@ mod tests {
         );
         assert!(first.audio_only);
         let (_, missing) = results.recv_blocking().unwrap();
-        assert!(missing.is_none());
+        assert_eq!(missing, Outcome::Done(None));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

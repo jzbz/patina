@@ -140,9 +140,30 @@ impl Store {
         self.saved.servers.iter().find(|server| server.id == id)
     }
 
+    /// Returns an existing saved server with the same id but a different
+    /// origin, so another host cannot hijack a saved server entry by
+    /// reporting its `PublicSystemInfo.id`.
+    pub fn origin_conflict(&self, server: &Server) -> Option<&Server> {
+        let incoming = server.url()?;
+        self.saved.servers.iter().find(|existing| {
+            existing.id == server.id
+                && existing
+                    .url()
+                    .is_some_and(|saved| !super::auth::same_server(&saved, &incoming))
+        })
+    }
+
     /// Adds a server, or replaces the one with the same id where it is in
-    /// the list.
+    /// the list. Refuses to overwrite an existing server's address or CA
+    /// file when the incoming entry has a different origin.
     pub fn add(&mut self, server: Server) {
+        if self.origin_conflict(&server).is_some() {
+            log::warn!(
+                "refusing to overwrite saved Jellyfin server {} with a different origin",
+                server.id
+            );
+            return;
+        }
         match self
             .saved
             .servers

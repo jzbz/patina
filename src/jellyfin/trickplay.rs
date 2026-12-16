@@ -13,12 +13,17 @@ use slint::{Image, Rgb8Pixel, SharedPixelBuffer};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// Decoded tiles kept at once: the one under the pointer and the last
 /// before it. A tile of ten by ten thumbnails 320 pixels wide, the server's
 /// default, is some 17 MB decoded.
 const TILES_KEPT: usize = 2;
+/// Maximum concurrent/queued tile fetches so scrubbing does not starve the
+/// shared `session::load` thread pool.
+const MAX_IN_FLIGHT: usize = 4;
 /// A tile that failed isn't asked for again for this long, so that moving
 /// along the bar doesn't ask the server for it over and over.
 const RETRY_AFTER: Duration = Duration::from_secs(30);
@@ -68,6 +73,14 @@ pub struct Tiles {
     media_source_id: String,
     info: TrickplayInfo,
     state: RefCell<State>,
+    /// Cleared on Drop so queued fetches abort before hitting the network.
+    alive: Arc<AtomicBool>,
+}
+
+impl Drop for Tiles {
+    fn drop(&mut self) {
+        self.alive.store(false, Ordering::Relaxed);
+    }
 }
 
 #[derive(Default)]
@@ -94,6 +107,7 @@ impl Tiles {
             media_source_id: playing.media_source_id.clone(),
             info,
             state: RefCell::default(),
+            alive: Arc::new(AtomicBool::new(true)),
         }))
     }
 
@@ -124,6 +138,7 @@ impl Tiles {
             .failed
             .get(&index)
             .is_some_and(|failed| failed.elapsed() < RETRY_AFTER)
+            || state.fetching.len() >= MAX_IN_FLIGHT
             || !state.fetching.insert(index)
         {
             return None;
@@ -142,12 +157,21 @@ impl Tiles {
             Some(&self.media_source_id),
         );
         let weak = Rc::downgrade(self);
+        let alive = Arc::clone(&self.alive);
         super::session::load(
             move || {
+                if !alive.load(Ordering::Relaxed) {
+                    return Err("cancelled".into());
+                }
                 client
                     .get_bytes(&url)
                     .map_err(|error| error.to_string())
-                    .and_then(|bytes| decode(&bytes))
+                    .and_then(|bytes| {
+                        if !alive.load(Ordering::Relaxed) {
+                            return Err("cancelled".into());
+                        }
+                        decode(&bytes)
+                    })
             },
             move |decoded| {
                 let Some(this) = weak.upgrade() else {

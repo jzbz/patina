@@ -7,7 +7,7 @@ use crate::jellyfin::models::StreamKind;
 use crate::jellyfin::playback::{self, Playing, Report};
 use crate::jellyfin::segments::{self, Segments, Span};
 use crate::jellyfin::{session, trickplay};
-use crate::mpv::{EndFileReason, Event, Mpv, Node, Secret};
+use crate::mpv::{EndFileReason, Event, Mpv, Secret};
 use crate::opensubtitles;
 use crate::player::state::{
     AudioStatus, LastPosition, PlaybackState, PlaylistEntry, Track, TrackKind, file_name,
@@ -64,11 +64,69 @@ pub(crate) fn keep_keyboard(window: &PlayerWindow, key_coming: bool) {
 /// Reply userdata for `show-text`, whose expanded text becomes an OSD message.
 const REPLY_SHOW_TEXT: u64 = 10;
 const REPLY_SCREENSHOT: u64 = 11;
-/// Reply userdata for what yt-dlp said about the file, from mpv's yt-dlp hook.
-const REPLY_YTDL: u64 = 12;
+/// Reply userdata base for what yt-dlp said about the file, from mpv's yt-dlp
+/// hook; low bits carry the track generation so stale replies are ignored.
+const REPLY_YTDL_BASE: u64 = 1 << 39;
+const REPLY_YTDL_MASK: u64 = REPLY_YTDL_BASE - 1;
 /// Reply userdata for the audio devices, asked for when about to be shown by
 /// a core that doesn't keep them listed (CoreOptions::list_audio_devices).
 const REPLY_AUDIO_DEVICES: u64 = 13;
+
+/// Per-row playlist identity snapshot used to detect PlaylistPos-only updates.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PlaylistRowSnapshot {
+    id: i64,
+    filename: String,
+    title: String,
+    from_network: bool,
+    current: bool,
+}
+
+/// Incremental playlist total duration state so `probe_ready` updates in O(1).
+#[derive(Default)]
+struct PlaylistDurationSummary {
+    per_row: Vec<Option<f64>>,
+    total: f64,
+    unknown: usize,
+}
+
+impl PlaylistDurationSummary {
+    fn reset(&mut self, durations: Vec<Option<f64>>) {
+        let mut total = 0.0;
+        let mut unknown = 0usize;
+        for d in &durations {
+            match d {
+                Some(seconds) => total += *seconds,
+                None => unknown += 1,
+            }
+        }
+        self.per_row = durations;
+        self.total = total;
+        self.unknown = unknown;
+    }
+
+    fn set(&mut self, index: usize, duration: Option<f64>) {
+        let Some(slot) = self.per_row.get_mut(index) else {
+            return;
+        };
+        if *slot == duration {
+            return;
+        }
+        match (*slot, duration) {
+            (Some(old), Some(new)) => self.total += new - old,
+            (Some(old), None) => {
+                self.total -= old;
+                self.unknown += 1;
+            }
+            (None, Some(new)) => {
+                self.total += new;
+                self.unknown = self.unknown.saturating_sub(1);
+            }
+            (None, None) => {}
+        }
+        *slot = duration;
+    }
+}
 
 /// Qualities chosen from the Video Quality and Audio Quality menus for one
 /// online video: None leaves that part to the preferences.
@@ -196,6 +254,14 @@ pub struct PlayerController {
     thumbnail_path: RefCell<String>,
     /// The playlist rows, kept so file information can update one row.
     playlist_model: Rc<VecModel<PlaylistItem>>,
+    /// Snapshot of the last rendered playlist rows for incremental updates.
+    playlist_snapshot: RefCell<Vec<PlaylistRowSnapshot>>,
+    /// Maps each playlist entry filename to its row indices for O(1) probe updates.
+    playlist_by_path: RefCell<HashMap<String, Vec<usize>>>,
+    /// Incremental duration total across playlist rows.
+    playlist_durations: RefCell<PlaylistDurationSummary>,
+    /// Track generation and path of the in-flight yt-dlp metadata request.
+    ytdl_request: RefCell<Option<(u64, String)>>,
     /// The video renderer when the window has no OpenGL (None otherwise:
     /// the OpenGL one lives in the window's rendering notifier).
     software_video: RefCell<Option<crate::video::software::SoftwareVideo>>,
@@ -336,6 +402,10 @@ impl PlayerController {
             thumbnail_job: RefCell::new(None),
             thumbnail_path: RefCell::new(String::new()),
             playlist_model: Rc::new(VecModel::default()),
+            playlist_snapshot: RefCell::new(Vec::new()),
+            playlist_by_path: RefCell::new(HashMap::new()),
+            playlist_durations: RefCell::new(PlaylistDurationSummary::default()),
+            ytdl_request: RefCell::new(None),
             software_video: RefCell::new(None),
             online: RefCell::new(None),
             qualities: RefCell::new(HashMap::new()),
@@ -487,10 +557,11 @@ impl PlayerController {
             return;
         }
         let path = self.state.borrow().path.clone();
-        let saves = matches!(
-            player.mpv().get_property("save-position-on-quit"),
-            Ok(Node::Flag(true))
-        );
+        let saves = self
+            .state
+            .borrow()
+            .save_position_on_quit
+            .unwrap_or_else(|| self.app().prefs().resume_playback);
         let section = self.from_section.get() && self.section_list.borrow().contains(&path);
         if saves && session::parse_entry(&path).is_none() && !section {
             player.command_quiet(&["write-watch-later-config"]);
@@ -710,12 +781,13 @@ impl PlayerController {
             .collect()
     }
 
-    /// A playlist entry's name: a Jellyfin item's title, as the library or
-    /// the history knows it, a video's from the YouTube section, and otherwise
-    /// as `PlaylistEntry::label` has it.
-    fn entry_label(&self, entry: &PlaylistEntry) -> String {
+    fn entry_label_with(
+        &self,
+        entry: &PlaylistEntry,
+        history: Option<&crate::app::HistoryLookup>,
+    ) -> String {
         if session::parse_entry(&entry.filename).is_some()
-            && let Some(title) = self.app().entry_title(&entry.filename)
+            && let Some(title) = self.app().entry_title_with(&entry.filename, history)
         {
             return title;
         }
@@ -723,6 +795,13 @@ impl PlayerController {
             return title;
         }
         entry.label()
+    }
+
+    /// A playlist entry's name: a Jellyfin item's title, as the library or
+    /// the history knows it, a video's from the YouTube section, and otherwise
+    /// as `PlaylistEntry::label` has it.
+    fn entry_label(&self, entry: &PlaylistEntry) -> String {
+        self.entry_label_with(entry, None)
     }
 
     /// What a file is called in messages: a Jellyfin item by its title.
@@ -792,16 +871,39 @@ impl PlayerController {
             return;
         }
         let player = self.player();
+        let mut secrets = Vec::new();
         for (name, value) in options {
-            player.set_quiet(name, value.as_str());
+            if crate::mpv::is_secret_option(name) && !value.is_empty() {
+                secrets.push((*name, crate::mpv::Secret(value.as_str().into())));
+            } else {
+                player.set_quiet(name, value.as_str());
+            }
+        }
+        if !secrets.is_empty() {
+            let mpv = self.mpv.clone();
+            if let Err(error) =
+                std::thread::Builder::new()
+                    .name("mpv-secret".into())
+                    .spawn(move || {
+                        for (name, value) in secrets {
+                            if let Err(error) = mpv.set_property_secret(name, &value) {
+                                log::warn!("{error}");
+                            }
+                        }
+                    })
+            {
+                log::warn!("could not apply secret mpv options: {error}");
+            }
         }
     }
 
     /// Sets Patina's `script-opts` entries on this window's running core
-    /// (`Player::set_hook_options`).
+    /// asynchronously (`Player::set_hook_options_async`).
     pub fn apply_hook_options(&self, entries: &[(String, String)]) {
         if self.is_running() {
-            self.player().set_hook_options(entries);
+            let observed = self.state.borrow().script_opts.clone();
+            self.player()
+                .set_hook_options_async(observed.as_deref(), entries);
         }
     }
 
@@ -1123,6 +1225,7 @@ impl PlayerController {
                         self.pip_pending.set(PipPending::Opening);
                     }
                     self.track.set(self.track.get() + 1);
+                    self.ytdl_request.borrow_mut().take();
                     self.last_position.set(LastPosition::default());
                     self.reset_thumbnails();
                     self.set_online(None);
@@ -1175,8 +1278,10 @@ impl PlayerController {
                     // A Jellyfin item's stream is the server's, which mpv's
                     // yt-dlp hook leaves alone.
                     if util::is_url(&state.path) && self.jellyfin.borrow().is_none() {
+                        let track = self.track.get();
+                        *self.ytdl_request.borrow_mut() = Some((track, state.path.clone()));
                         self.request_property(
-                            REPLY_YTDL,
+                            REPLY_YTDL_BASE | (track & REPLY_YTDL_MASK),
                             "user-data/mpv/ytdl/json-subprocess-result/stdout",
                         );
                     }
@@ -1200,6 +1305,7 @@ impl PlayerController {
                 } => {}
                 Event::EndFile { reason, error, .. } => {
                     let opened = !self.loading.replace(false);
+                    self.ytdl_request.borrow_mut().take();
                     self.load_asked.set(false);
                     if self.pip_pending.get() == PipPending::Opening {
                         self.pip_pending.set(PipPending::No);
@@ -1296,18 +1402,29 @@ impl PlayerController {
                     self.close();
                     return;
                 }
-                Event::GetPropertyReply {
-                    userdata: REPLY_YTDL,
-                    result,
-                } => {
-                    let json = result
-                        .ok()
-                        .and_then(|(_, json)| json.as_str().map(str::to_owned));
-                    if let Some(title) = json.as_deref().and_then(ytdl::title) {
-                        self.title_from_ytdl(&title);
+                Event::GetPropertyReply { userdata, result }
+                    if (userdata & REPLY_YTDL_BASE) != 0
+                        && !crate::media_info::is_reply(userdata)
+                        && userdata < crate::inspector::REPLY_BASE =>
+                {
+                    let reply_track = userdata & REPLY_YTDL_MASK;
+                    let matches_current = reply_track == (self.track.get() & REPLY_YTDL_MASK)
+                        && self.ytdl_request.borrow().as_ref().is_some_and(
+                            |(req_track, req_path)| {
+                                (*req_track & REPLY_YTDL_MASK) == reply_track
+                                    && *req_path == self.state.borrow().path
+                            },
+                        );
+                    if matches_current {
+                        let json = result
+                            .ok()
+                            .and_then(|(_, json)| json.as_str().map(str::to_owned));
+                        if let Some(title) = json.as_deref().and_then(ytdl::title) {
+                            self.title_from_ytdl(&title);
+                        }
+                        let media = json.as_deref().and_then(ytdl::Media::parse).map(Rc::new);
+                        self.set_online(media);
                     }
-                    let media = json.as_deref().and_then(ytdl::Media::parse).map(Rc::new);
-                    self.set_online(media);
                 }
                 Event::GetPropertyReply {
                     userdata: REPLY_AUDIO_DEVICES,
@@ -1647,12 +1764,13 @@ impl PlayerController {
             && let Some(entry) = state.playlist.get(index)
             && index < self.playlist_model.row_count()
         {
-            self.playlist_model
-                .set_row_data(index, self.playlist_item(index, entry));
+            let (item, duration) = self.playlist_item_with(index, entry, None, None);
+            self.playlist_model.set_row_data(index, item);
+            self.playlist_durations.borrow_mut().set(index, duration);
             self.update_playlist_summary(&state);
         }
         if any(&[Prop::Playlist, Prop::PlaylistPos]) {
-            self.rebuild_playlist(&state);
+            self.update_playlist_rows(&state);
             media.set_playlist_pos(state.playlist_pos as i32);
         }
         if any(&[
@@ -3789,44 +3907,111 @@ impl PlayerController {
         self.rebuild_playlist(&self.state.borrow());
     }
 
+    /// Updates only the affected current rows when the playlist items are
+    /// unchanged (a `PlaylistPos` transition), otherwise rebuilds all rows.
+    fn update_playlist_rows(&self, state: &PlaybackState) {
+        let same_items = {
+            let snap = self.playlist_snapshot.borrow();
+            snap.len() == state.playlist.len()
+                && self.playlist_model.row_count() == state.playlist.len()
+                && snap.iter().zip(&state.playlist).all(|(prev, entry)| {
+                    prev.id == entry.id
+                        && prev.filename == entry.filename
+                        && prev.title == entry.title
+                        && prev.from_network == entry.from_network
+                })
+        };
+        if !same_items {
+            self.app().reset_probe_generation();
+            self.rebuild_playlist(state);
+            return;
+        }
+        let mut changed_indices = Vec::new();
+        {
+            let mut snap = self.playlist_snapshot.borrow_mut();
+            for (index, (prev, entry)) in snap.iter_mut().zip(&state.playlist).enumerate() {
+                if prev.current != entry.current {
+                    prev.current = entry.current;
+                    changed_indices.push(index);
+                }
+            }
+        }
+        if !changed_indices.is_empty() {
+            for index in changed_indices {
+                if let Some(entry) = state.playlist.get(index) {
+                    let (item, duration) = self.playlist_item_with(index, entry, None, None);
+                    self.playlist_model.set_row_data(index, item);
+                    self.playlist_durations.borrow_mut().set(index, duration);
+                }
+            }
+            self.update_playlist_summary(state);
+        }
+    }
+
     fn rebuild_playlist(&self, state: &PlaybackState) {
+        let history = self.app().history_lookup();
         let labels: Vec<String> = state
             .playlist
             .iter()
-            .map(|entry| self.entry_label(entry))
+            .map(|entry| self.entry_label_with(entry, Some(&history)))
             .collect();
         let names: Vec<&str> = labels.iter().map(String::as_str).collect();
         *self.series_prefixes.borrow_mut() = crate::playlist::series_prefixes(&names);
         self.playlist_selection
             .borrow_mut()
             .retain(&playlist_order(state));
-        let items: Vec<PlaylistItem> = state
-            .playlist
-            .iter()
-            .enumerate()
-            .map(|(index, entry)| self.playlist_item(index, entry))
-            .collect();
+        let mut snapshot = Vec::with_capacity(state.playlist.len());
+        let mut by_path: HashMap<String, Vec<usize>> = HashMap::with_capacity(state.playlist.len());
+        let mut durations = Vec::with_capacity(state.playlist.len());
+        let mut items = Vec::with_capacity(state.playlist.len());
+        for (index, entry) in state.playlist.iter().enumerate() {
+            snapshot.push(PlaylistRowSnapshot {
+                id: entry.id,
+                filename: entry.filename.clone(),
+                title: entry.title.clone(),
+                from_network: entry.from_network,
+                current: entry.current,
+            });
+            by_path
+                .entry(entry.filename.clone())
+                .or_default()
+                .push(index);
+            let (item, duration) =
+                self.playlist_item_with(index, entry, Some(&labels[index]), Some(&history));
+            durations.push(duration);
+            items.push(item);
+        }
+        *self.playlist_snapshot.borrow_mut() = snapshot;
+        *self.playlist_by_path.borrow_mut() = by_path;
+        self.playlist_durations.borrow_mut().reset(durations);
         self.playlist_model.set_vec(items);
         self.update_playlist_summary(state);
         self.update_selection_state(state);
     }
 
-    /// A playlist row: the name (or an audio file's tags), its folder, its
-    /// length once probed, and how far it was watched.
-    fn playlist_item(&self, index: usize, entry: &PlaylistEntry) -> PlaylistItem {
+    /// A playlist row and its known duration (for the incremental total): the
+    /// name (or an audio file's tags), its folder, its length once probed, and
+    /// how far it was watched.
+    fn playlist_item_with(
+        &self,
+        index: usize,
+        entry: &PlaylistEntry,
+        cached_label: Option<&str>,
+        history: Option<&crate::app::HistoryLookup>,
+    ) -> (PlaylistItem, Option<f64>) {
         let app = self.app();
         let probe = (!entry.from_network)
             .then(|| app.probe(&entry.filename))
             .flatten();
         let state = self.state.borrow();
-        let duration = if entry.current && state.duration > 0.0 {
+        let summary_duration = if entry.current && state.duration > 0.0 {
             Some(state.duration)
+        } else if entry.from_network {
+            None
         } else {
-            probe
-                .as_ref()
-                .map(|probe| probe.duration)
-                .filter(|d| *d > 0.0)
+            probe.as_ref().map(|probe| probe.duration)
         };
+        let duration = summary_duration.filter(|d| *d > 0.0);
         let folder = app.source_place(&entry.filename);
         let prefs = app.prefs();
         let tags = probe
@@ -3840,7 +4025,10 @@ impl PlayerController {
             Some(probe) if probe.artist.is_empty() => (probe.title.clone(), String::new(), folder),
             Some(probe) => (probe.title.clone(), String::new(), probe.artist.clone()),
             None => {
-                let label = self.entry_label(entry);
+                let label = match cached_label {
+                    Some(label) => label.to_owned(),
+                    None => self.entry_label_with(entry, history),
+                };
                 let prefix = self
                     .series_prefixes
                     .borrow()
@@ -3855,25 +4043,26 @@ impl PlayerController {
                 (label, short, folder)
             }
         };
-        PlaylistItem {
+        let progress = match history {
+            Some(lookup) => lookup.watched(&entry.filename),
+            None => app.watched(&entry.filename),
+        }
+        .map_or(-1.0, |p| p as f32);
+        let item = PlaylistItem {
             title: title.into(),
             short_title: short_title.into(),
             detail: detail.into(),
             duration: duration.map(format_time).unwrap_or_default().into(),
             current: entry.current,
             selected: self.playlist_selection.borrow().ids.contains(&entry.id),
-            progress: app.watched(&entry.filename).map_or(-1.0, |p| p as f32),
-        }
+            progress,
+        };
+        (item, summary_duration)
     }
 
     fn update_playlist_summary(&self, state: &PlaybackState) {
-        let app = self.app();
         let count = state.playlist.len();
-        let selected = self
-            .playlist_selection
-            .borrow()
-            .indices(&playlist_order(state))
-            .len();
+        let selected = self.playlist_selection.borrow().ids.len();
         let items = match count {
             0 => "Empty".to_owned(),
             1 => "1 item".to_owned(),
@@ -3884,26 +4073,9 @@ impl PlayerController {
         let summary = if selected > 0 {
             format!("{selected} of {count} selected")
         } else if count > 0 {
-            let mut total = 0.0;
-            let mut all_known = true;
-            for entry in &state.playlist {
-                let duration = if entry.current && state.duration > 0.0 {
-                    Some(state.duration)
-                } else if entry.from_network {
-                    None
-                } else {
-                    app.probe(&entry.filename).map(|probe| probe.duration)
-                };
-                match duration {
-                    Some(seconds) => total += seconds,
-                    None => {
-                        all_known = false;
-                        break;
-                    }
-                }
-            }
-            if all_known {
-                format!("{items} · {}", format_time(total))
+            let durations = self.playlist_durations.borrow();
+            if durations.per_row.len() == count && durations.unknown == 0 {
+                format!("{items} · {}", format_time(durations.total))
             } else {
                 items
             }
@@ -3915,14 +4087,21 @@ impl PlayerController {
             .set_playlist_summary(summary.into());
     }
 
-    /// File information for `path` arrived; refresh its rows.
+    /// File information for `path` arrived; refresh its rows in O(matches).
     pub fn probe_ready(&self, path: &str) {
+        let Some(indices) = self.playlist_by_path.borrow().get(path).cloned() else {
+            return;
+        };
         let state = self.state.borrow();
         let mut found = false;
-        for (index, entry) in state.playlist.iter().enumerate() {
-            if entry.filename == path && index < self.playlist_model.row_count() {
-                let item = self.playlist_item(index, entry);
+        for index in indices {
+            if let Some(entry) = state.playlist.get(index)
+                && entry.filename == path
+                && index < self.playlist_model.row_count()
+            {
+                let (item, duration) = self.playlist_item_with(index, entry, None, None);
                 self.playlist_model.set_row_data(index, item);
+                self.playlist_durations.borrow_mut().set(index, duration);
                 found = true;
             }
         }
@@ -4267,26 +4446,44 @@ impl PlayerController {
                     }
                 }
             } else if app.prefs().sub_auto == "smart" {
-                // Find them again; reading the folder happens off this thread.
+                // Find them again; reading the folder happens off this thread,
+                // and sub-add runs back on the UI thread only if the same file
+                // is still playing and matched subtitles are still enabled.
                 let languages = sub_languages(&app.prefs());
-                let mpv = self.mpv.clone();
                 let video = path.to_owned();
+                let (sender, receiver) = async_channel::bounded(1);
                 let spawned =
                     std::thread::Builder::new()
                         .name("subtitles".into())
                         .spawn(move || {
-                            for (index, file) in subtitle_match::matches(&video, &languages)
-                                .iter()
-                                .enumerate()
-                            {
-                                let flag = if index == 0 { "select" } else { "auto" };
-                                if let Err(error) = mpv.command(&["sub-add", file, flag]) {
-                                    log::debug!("{error}");
-                                }
-                            }
+                            let matched = subtitle_match::matches(&video, &languages);
+                            let _ = sender.send_blocking((video, matched));
                         });
                 if let Err(error) = spawned {
                     log::warn!("could not match subtitles: {error}");
+                } else {
+                    let weak = self.this.clone();
+                    if let Err(error) = slint::spawn_local(async move {
+                        let Ok((video, matched)) = receiver.recv().await else {
+                            return;
+                        };
+                        let Some(this) = weak.upgrade() else {
+                            return;
+                        };
+                        if !this.is_running()
+                            || this.state.borrow().path != video
+                            || this.app().subtitle_choice(&video).wrong
+                        {
+                            return;
+                        }
+                        let player = this.player();
+                        for (index, file) in matched.iter().enumerate() {
+                            let flag = if index == 0 { "select" } else { "auto" };
+                            player.command_quiet(&["sub-add", file, flag]);
+                        }
+                    }) {
+                        log::warn!("could not apply matched subtitles: {error}");
+                    }
                 }
             }
         }
@@ -4379,8 +4576,12 @@ impl PlayerController {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take();
         let playing = match resolved {
-            Some((entry, Ok(playing))) if entry == path => playing,
-            Some((entry, _)) => {
+            Some(playback::ResolvedEntry {
+                entry,
+                result: Ok(playing),
+                ..
+            }) if entry == path => playing,
+            Some(playback::ResolvedEntry { entry, .. }) => {
                 log::debug!("the load hook's answer for {entry} came for {path}");
                 return;
             }
@@ -4447,7 +4648,11 @@ impl PlayerController {
             // Asked of the server, and never opened: the server ends its
             // session (and any transcode) and changes nothing of the
             // account's.
-            Some((entry, Ok(playing))) if entry == path => {
+            Some(playback::ResolvedEntry {
+                entry,
+                result: Ok(playing),
+                ..
+            }) if entry == path => {
                 session.report(
                     &playing.server_id,
                     &playing.user_id,
@@ -4455,16 +4660,20 @@ impl PlayerController {
                 );
                 None
             }
-            Some((entry, Err(failure))) if entry == path => {
+            Some(playback::ResolvedEntry {
+                entry,
+                result: Err(failure),
+                client,
+            }) if entry == path => {
                 let server_id = session::parse_entry(&entry).map(|(server, _)| server.to_owned());
                 let server = server_id.as_deref().and_then(|id| session.server(id));
                 if let (
                     playback::Failure::Request(crate::jellyfin::api::Error::Unauthorized),
                     Some(id),
-                ) = (&failure, server_id.as_deref())
-                    && let Some(account) = session.account(id)
+                    Some(failed_client),
+                ) = (&failure, server_id.as_deref(), client.as_ref())
                 {
-                    session.unauthorized(id, &account.client);
+                    session.unauthorized(id, failed_client);
                 }
                 if failure == playback::Failure::SignedOut
                     && let Some(id) = server_id.as_deref()
@@ -5855,17 +6064,29 @@ impl PlayerController {
             });
         if let Err(error) = spawned {
             log::warn!("could not download subtitles: {error}");
+            if !automatic {
+                self.window.global::<OnlineSubs>().set_busy(false);
+            }
             return;
         }
         let weak = Rc::downgrade(self);
         let spawned = slint::spawn_local(async move {
             let Ok(result) = receiver.recv().await else {
+                if let Some(this) = weak.upgrade()
+                    && this.online_request.get() == request
+                    && !automatic
+                {
+                    this.window.global::<OnlineSubs>().set_busy(false);
+                }
                 return;
             };
             let Some(this) = weak.upgrade() else {
                 return;
             };
             let current = this.online_request.get() == request;
+            if current && !automatic {
+                this.window.global::<OnlineSubs>().set_busy(false);
+            }
             match result {
                 // For the file it was found for, if that still plays.
                 Ok((saved, name, remaining))
@@ -5876,7 +6097,6 @@ impl PlayerController {
                     this.player()
                         .command(&["sub-add", &saved, "select", &name, &language]);
                     if current && !automatic {
-                        this.window.global::<OnlineSubs>().set_busy(false);
                         this.window.set_dialog(SharedString::new());
                     }
                     let detail = match remaining {
@@ -5891,7 +6111,6 @@ impl PlayerController {
                 Err(error) => {
                     if current {
                         let online = this.window.global::<OnlineSubs>();
-                        online.set_busy(false);
                         online.set_failed(true);
                         online.set_status(error.to_string().into());
                     }
@@ -5900,6 +6119,9 @@ impl PlayerController {
         });
         if let Err(error) = spawned {
             log::warn!("{error}");
+            if !automatic {
+                self.window.global::<OnlineSubs>().set_busy(false);
+            }
         }
     }
 
@@ -6946,6 +7168,7 @@ pub fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mpv::Node;
     use crate::{Library, YouTube};
 
     #[test]
@@ -7086,6 +7309,10 @@ mod tests {
             thumbnail_job: RefCell::new(None),
             thumbnail_path: RefCell::new(String::new()),
             playlist_model: Rc::new(VecModel::default()),
+            playlist_snapshot: RefCell::new(Vec::new()),
+            playlist_by_path: RefCell::new(HashMap::new()),
+            playlist_durations: RefCell::new(PlaylistDurationSummary::default()),
+            ytdl_request: RefCell::new(None),
             software_video: RefCell::new(None),
             online: RefCell::new(None),
             qualities: RefCell::new(HashMap::new()),

@@ -43,6 +43,23 @@ pub struct ResumeEntry {
     pub progress: f32,
 }
 
+/// Pre-indexed history lookup for O(1) playlist row rendering.
+pub struct HistoryLookup {
+    entries: std::collections::HashMap<String, (Option<String>, Option<f64>)>,
+}
+
+impl HistoryLookup {
+    pub fn title(&self, path: &str) -> Option<&str> {
+        self.entries
+            .get(path)
+            .and_then(|(title, _)| title.as_deref())
+    }
+
+    pub fn watched(&self, path: &str) -> Option<f64> {
+        self.entries.get(path).and_then(|(_, watched)| *watched)
+    }
+}
+
 pub struct App {
     paths: Paths,
     prefs: RefCell<Rc<Preferences>>,
@@ -326,22 +343,47 @@ impl App {
         self.youtube.clone()
     }
 
-    /// A Jellyfin entry's title: as the library or the load hook knows it,
-    /// or as the history kept it from the last time it played.
-    pub fn entry_title(&self, entry: &str) -> Option<String> {
+    /// Pre-indexed snapshot of history titles and watched ratios for O(1)
+    /// playlist row lookups.
+    pub fn history_lookup(&self) -> HistoryLookup {
+        let history = self.history.borrow();
+        let mut entries = std::collections::HashMap::with_capacity(history.entries.len());
+        for entry in &history.entries {
+            entries.entry(entry.path.clone()).or_insert_with(|| {
+                let title = (!settings::is_untitled(&entry.path, &entry.title))
+                    .then(|| entry.title.clone());
+                let watched = (entry.duration > 0.0 && entry.position > 0.0)
+                    .then(|| (entry.position / entry.duration).clamp(0.0, 1.0));
+                (title, watched)
+            });
+        }
+        HistoryLookup { entries }
+    }
+
+    /// A Jellyfin entry's title, using a pre-indexed history lookup when
+    /// available.
+    pub fn entry_title_with(&self, entry: &str, history: Option<&HistoryLookup>) -> Option<String> {
         let known = self
             .jellyfin
             .entry_title(entry)
             .or_else(|| self.youtube.title_of(entry));
-        known.or_else(|| {
-            self.history
+        known.or_else(|| match history {
+            Some(lookup) => lookup.title(entry).map(str::to_owned),
+            None => self
+                .history
                 .borrow()
                 .entries
                 .iter()
                 .find(|history| history.path == entry)
                 .map(|history| history.title.clone())
-                .filter(|title| !settings::is_untitled(entry, title))
+                .filter(|title| !settings::is_untitled(entry, title)),
         })
+    }
+
+    /// A Jellyfin entry's title: as the library or the load hook knows it,
+    /// or as the history kept it from the last time it played.
+    pub fn entry_title(&self, entry: &str) -> Option<String> {
+        self.entry_title_with(entry, None)
     }
 
     /// Where a file is, as lists show it under its name: its folder, a
@@ -869,7 +911,9 @@ impl App {
         // Refuse further requests at once, but keep the lock until the
         // windows have saved the history and settings, which the next
         // Patina reads.
-        self.quitting.set(true);
+        if self.quitting.replace(true) {
+            return;
+        }
         if let Some(downloads) = self.existing_downloads() {
             downloads.stop_all();
         }
@@ -901,6 +945,14 @@ impl App {
 
     // ---- File information -----------------------------------------------
 
+    /// Bumps the prober generation so queued probes from replaced playlists
+    /// are skipped immediately.
+    pub fn reset_probe_generation(&self) {
+        if let Some(prober) = &*self.prober.borrow() {
+            prober.next_generation();
+        }
+    }
+
     /// The probe of a local file, requesting it in the background the first
     /// time. `None` until it is known.
     pub fn probe(self: &Rc<Self>, path: &str) -> Option<crate::probe::Probe> {
@@ -915,9 +967,12 @@ impl App {
             *self.prober.borrow_mut() = Some(prober);
             let weak = Rc::downgrade(self);
             let spawned = slint::spawn_local(async move {
-                while let Ok((path, probe)) = results.recv().await {
+                while let Ok((path, outcome)) = results.recv().await {
                     let Some(app) = weak.upgrade() else { break };
                     app.probing.borrow_mut().remove(&path);
+                    let crate::probe::Outcome::Done(probe) = outcome else {
+                        continue;
+                    };
                     app.probes.borrow_mut().insert(path.clone(), probe);
                     let windows = app.windows.borrow().clone();
                     for window in windows {

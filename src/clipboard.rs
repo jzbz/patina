@@ -513,6 +513,12 @@ struct Threads {
     pastes: Vec<Thread>,
     /// Each selection's owner, by `Target::index`.
     owners: [Owner; 2],
+    /// Monotonic generation per selection, bumped on every owner transition
+    /// so a timed-out paste from an earlier owner cannot clobber a newer one.
+    generations: [u64; 2],
+    /// Patina's own copied text while `owners[i] == Owner::Patina`, returned
+    /// directly without round-tripping through the compositor.
+    own_text: [Option<String>; 2],
 }
 
 impl Threads {
@@ -530,7 +536,10 @@ impl Threads {
         text: String,
         spawn: impl FnMut() -> std::io::Result<Thread>,
     ) {
-        self.owners[target.index()] = Owner::Patina;
+        let idx = target.index();
+        self.owners[idx] = Owner::Patina;
+        self.generations[idx] = self.generations[idx].wrapping_add(1);
+        self.own_text[idx] = Some(text.clone());
         if let Some(thread) = self.copy_thread(spawn) {
             thread.requests.set_text(target, text);
         }
@@ -544,16 +553,17 @@ impl Threads {
         timeout: Duration,
         spawn: impl FnMut() -> std::io::Result<Thread>,
     ) -> Result<Option<String>, Unanswered> {
+        let idx = target.index();
+        if self.owners[idx] == Owner::Patina {
+            return Ok(self.own_text[idx].clone());
+        }
         let waiting = self.waiting();
-        let owner = self.owners[target.index()];
+        let owner = self.owners[idx];
         if waiting > 0 && owner == Owner::Hung {
             log::debug!("nothing to paste: the clipboard's owner has not answered yet");
             return Err(Unanswered::Owner);
         }
-        let spare = match owner {
-            Owner::Patina => PASTE_THREADS,
-            Owner::Unknown | Owner::Hung => PASTE_THREADS - 1,
-        };
+        let spare = PASTE_THREADS - 1;
         if waiting >= spare {
             log::debug!("nothing to paste: owners from before have not answered yet");
             return Err(Unanswered::Earlier);
@@ -561,6 +571,7 @@ impl Threads {
         let Some(index) = self.paste_thread(spawn) else {
             return Ok(None);
         };
+        let started_gen = self.generations;
         let thread = &mut self.pastes[index];
         let answer = thread.requests.text(target);
         match answer.recv_timeout(timeout) {
@@ -569,13 +580,15 @@ impl Threads {
                 log::warn!("the clipboard's owner did not answer");
                 thread.unanswered = Some(answer);
                 // What is copied in a program was most likely selected
-                // there too; what Patina set is still its own.
-                for owner in &mut self.owners {
-                    if *owner != Owner::Patina {
-                        *owner = Owner::Hung;
+                // there too; what Patina set (or transitioned since) stays.
+                for i in 0..self.owners.len() {
+                    if self.generations[i] == started_gen[i] && self.owners[i] != Owner::Patina {
+                        self.owners[i] = Owner::Hung;
                     }
                 }
-                self.owners[target.index()] = Owner::Hung;
+                if self.generations[idx] == started_gen[idx] && self.owners[idx] != Owner::Patina {
+                    self.owners[idx] = Owner::Hung;
+                }
                 Err(Unanswered::Owner)
             }
             Err(RecvTimeoutError::Disconnected) => {
@@ -588,6 +601,10 @@ impl Threads {
     /// Notes that the keyboard focus has left Patina (see Owner).
     fn focus_left(&mut self) {
         self.owners = [Owner::Unknown; 2];
+        self.own_text = [None, None];
+        for slot in &mut self.generations {
+            *slot = slot.wrapping_add(1);
+        }
     }
 
     /// How many threads wait on a paste that took too long.
@@ -1034,12 +1051,12 @@ mod tests {
         }
         assert_eq!(started.get(), 1);
 
-        // Patina's own copy lands, and is asked for, on a second thread.
+        // Patina's own copy lands, and pastes immediately from the in-process cache.
         threads.copy(Target::Clipboard, "own".into(), &mut spawn);
         wait_for_copies(&copied, 1);
         assert_eq!(
             threads.paste(Target::Clipboard, TIMEOUT, &mut spawn),
-            Ok(Some("Clipboard".into()))
+            Ok(Some("own".into()))
         );
         assert_eq!(
             threads.paste(Target::Primary, TIMEOUT, &mut spawn),
@@ -1088,7 +1105,7 @@ mod tests {
         let asked = Instant::now();
         assert_eq!(
             threads.paste(Target::Clipboard, TIMEOUT, &mut spawn),
-            Ok(Some("Clipboard".into()))
+            Ok(Some("own".into()))
         );
         assert!(asked.elapsed() < Duration::from_secs(1));
         assert_eq!(
@@ -1149,14 +1166,14 @@ mod tests {
         }
         assert_eq!(started.get(), 2);
 
-        // Patina copies: the copy lands, and pastes, from a third paste
-        // thread, the only one to spare.
+        // Patina copies: the copy lands, and pastes immediately from the
+        // in-process cache without consuming another paste thread.
         threads.copy(Target::Clipboard, "kept".into(), &mut spawn);
         wait_for_copies(&copied, 1);
         let asked = Instant::now();
         assert_eq!(
             threads.paste(Target::Clipboard, TIMEOUT, &mut spawn),
-            Ok(Some("Clipboard".into()))
+            Ok(Some("kept".into()))
         );
         assert!(asked.elapsed() < Duration::from_secs(1));
         assert_eq!(
@@ -1167,10 +1184,10 @@ mod tests {
         wait_for_copies(&copied, 2);
         assert_eq!(
             threads.paste(Target::Primary, TIMEOUT, &mut spawn),
-            Ok(Some("Primary".into()))
+            Ok(Some("selected".into()))
         );
-        assert_eq!(started.get(), 4);
-        assert_eq!(threads.pastes.len(), PASTE_THREADS);
+        assert_eq!(started.get(), 3);
+        assert_eq!(threads.pastes.len(), PASTE_THREADS - 1);
 
         // One is answered, and its owner answers from now on: there is a
         // thread to spare again.
@@ -1182,7 +1199,7 @@ mod tests {
             Ok(Some("Primary".into()))
         );
         drop(spawn);
-        assert_eq!(started.get(), 4);
+        assert_eq!(started.get(), 3);
         assert_eq!(texts(&copied), ["kept", "selected"]);
         threads.shut_down(Duration::from_secs(5));
         assert!(!second_dropped.load(Ordering::SeqCst));
@@ -1423,6 +1440,28 @@ mod tests {
         let asked = Instant::now();
         threads.shut_down(Duration::from_secs(5));
         assert!(asked.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn immediate_paste_after_copy_returns_in_process_text_even_while_hung() {
+        let (hung, _never) = Fake::gated();
+        let copier = Fake::new(u32::MAX);
+        let mut fakes = vec![copier, hung];
+        let started = Cell::new(0);
+        let mut spawn = spawner(&mut fakes, &started);
+        let mut threads = Threads::default();
+
+        // Copy does not need the compositor write to finish before paste sees it.
+        threads.copy(Target::Clipboard, "fresh copy".into(), &mut spawn);
+        let asked = Instant::now();
+        assert_eq!(
+            threads.paste(Target::Clipboard, SHORT, &mut spawn),
+            Ok(Some("fresh copy".into()))
+        );
+        assert!(asked.elapsed() < SHORT);
+        assert_eq!(threads.owners[Target::Clipboard.index()], Owner::Patina);
+        drop(spawn);
+        threads.shut_down(Duration::from_secs(5));
     }
 
     #[test]

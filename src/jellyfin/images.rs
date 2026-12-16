@@ -823,15 +823,34 @@ pub(super) fn decode(
     Ok(fit(&decode_image(bytes)?, max_width))
 }
 
-/// A decoded image at no more than `max_width` (or `MAX_WIDTH`) wide, as
+/// Maximum total output pixels kept after fitting an image, so narrow tall
+/// grayscale images cannot expand into huge RGBA8 buffers.
+const MAX_OUTPUT_PIXELS: u64 = 4_000_000;
+
+/// A decoded image bounded in width, height, and total output pixel count, as
 /// pixels Slint takes.
 fn fit(image: &image::DynamicImage, max_width: Option<u32>) -> SharedPixelBuffer<Rgba8Pixel> {
-    let width = max_width
+    let max_w = max_width
         .filter(|width| *width > 0)
         .map_or(MAX_WIDTH, |width| width.min(MAX_WIDTH));
-    if image.width() > width {
-        let height = scaled_height(image.width(), image.height(), width);
-        pixels(&image.resize_exact(width, height, image::imageops::FilterType::Triangle))
+    let max_h = max_w.saturating_mul(4).min(MAX_WIDTH);
+    let (mut w, mut h) = (image.width().max(1), image.height().max(1));
+    if w > max_w {
+        h = scaled_height(w, h, max_w);
+        w = max_w;
+    }
+    if h > max_h {
+        w = scaled_height(h, w, max_h);
+        h = max_h;
+    }
+    let total = u64::from(w) * u64::from(h);
+    if total > MAX_OUTPUT_PIXELS {
+        let scale = (MAX_OUTPUT_PIXELS as f64 / total as f64).sqrt();
+        w = ((f64::from(w) * scale).floor() as u32).max(1);
+        h = ((f64::from(h) * scale).floor() as u32).max(1);
+    }
+    if w != image.width() || h != image.height() {
+        pixels(&image.resize_exact(w, h, image::imageops::FilterType::Triangle))
     } else {
         pixels(image)
     }
@@ -1581,6 +1600,33 @@ mod tests {
         assert!(
             images.0.state.borrow().memory.entries.is_empty(),
             "in-flight fetch from before clear() must not populate memory"
+        );
+    }
+
+    #[test]
+    fn fit_bounds_height_and_pixels_for_tall_grayscale_images() {
+        let tall = image::DynamicImage::ImageLuma8(image::GrayImage::new(320, 8192));
+        let fitted = fit(&tall, Some(320));
+        assert!(fitted.height() <= 1280, "height {}", fitted.height());
+        assert!(
+            u64::from(fitted.width()) * u64::from(fitted.height()) <= MAX_OUTPUT_PIXELS,
+            "size {}x{}",
+            fitted.width(),
+            fitted.height()
+        );
+
+        let fitted_unbounded = fit(&tall, None);
+        assert!(
+            fitted_unbounded.height() <= MAX_WIDTH,
+            "height {}",
+            fitted_unbounded.height()
+        );
+        assert!(
+            u64::from(fitted_unbounded.width()) * u64::from(fitted_unbounded.height())
+                <= MAX_OUTPUT_PIXELS,
+            "size {}x{}",
+            fitted_unbounded.width(),
+            fitted_unbounded.height()
         );
     }
 }

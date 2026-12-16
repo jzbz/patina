@@ -63,6 +63,9 @@ pub struct Player {
     events: Option<JoinHandle<()>>,
     /// The `script-opts` entries Patina last asked for.
     hook_options: std::cell::RefCell<Vec<(String, String)>>,
+    /// The last known full `script-opts` map, so runtime updates need no
+    /// synchronous property read on the UI thread.
+    script_opts: std::cell::RefCell<Vec<(String, String)>>,
 }
 
 /// The load hook mpv is waiting in, so that shutting down can let it go:
@@ -161,8 +164,11 @@ impl Player {
         if options.verbose {
             set("msg-level", "all=v".into())?;
         }
+        let mut secret_options = Vec::new();
         for (name, value) in &options.options {
-            if let Err(error) = builder.set_option(name, value.as_str()) {
+            if crate::mpv::is_secret_option(name) {
+                secret_options.push((name.as_str(), value.as_str()));
+            } else if let Err(error) = builder.set_option(name, value.as_str()) {
                 log::warn!("ignoring mpv option: {error}");
             }
         }
@@ -170,6 +176,16 @@ impl Player {
         let mpv = Arc::new(builder.initialize().map_err(|error| error.to_string())?);
         mpv.request_log_messages(if options.verbose { "v" } else { "warn" })
             .map_err(|error| error.to_string())?;
+        for (name, value) in secret_options {
+            let result = if value.is_empty() {
+                mpv.set_property(name, value)
+            } else {
+                mpv.set_property_secret(name, &crate::mpv::Secret(value.into()))
+            };
+            if let Err(error) = result {
+                log::warn!("ignoring mpv option: {error}");
+            }
+        }
         for prop in Prop::ALL {
             if *prop == Prop::AudioDeviceList && !options.list_audio_devices {
                 continue;
@@ -198,6 +214,7 @@ impl Player {
             hook,
             events: Some(events),
             hook_options: Default::default(),
+            script_opts: Default::default(),
         };
         player.set_hook_options(&options.hook_options);
         Ok((player, receiver))
@@ -224,10 +241,40 @@ impl Player {
             _ => Vec::new(),
         };
         let (changed, owned) = merge_hook_options(&mut current, &ours, entries);
-        if changed && let Err(error) = self.mpv.set_property("script-opts", Value::Map(current)) {
+        if changed
+            && let Err(error) = self
+                .mpv
+                .set_property("script-opts", Value::Map(current.clone()))
+        {
             log::warn!("{error}");
             return;
         }
+        *self.script_opts.borrow_mut() = current;
+        *ours = owned;
+    }
+
+    /// Updates Patina's `script-opts` entries asynchronously without blocking
+    /// the UI thread, merging into the last observed `script-opts` map.
+    pub fn set_hook_options_async(
+        &self,
+        observed: Option<&[(String, String)]>,
+        entries: &[(String, String)],
+    ) {
+        let mut ours = self.hook_options.borrow_mut();
+        let mut current = match observed {
+            Some(map) => map.to_vec(),
+            None => self.script_opts.borrow().clone(),
+        };
+        let (changed, owned) = merge_hook_options(&mut current, &ours, entries);
+        if changed
+            && let Err(error) =
+                self.mpv
+                    .set_property_async(REPLY_QUIET, "script-opts", Value::Map(current.clone()))
+        {
+            log::warn!("{error}");
+            return;
+        }
+        *self.script_opts.borrow_mut() = current;
         *ours = owned;
     }
 

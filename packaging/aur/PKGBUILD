@@ -68,4 +68,8 @@ package() {
   install -Dm644 ui/icons/patina.svg \
     "$pkgdir/usr/share/icons/hicolor/scalable/apps/video.patina.Patina.svg"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 ui/icons/LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE-lucide"
+  install -Dm644 ui/fonts/LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE-ibm-plex"
+  install -Dm644 packaging/THIRD-PARTY-rust.txt \
+    "$pkgdir/usr/share/licenses/$pkgname/THIRD-PARTY-rust.txt"
 }

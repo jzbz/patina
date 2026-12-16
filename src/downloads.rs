@@ -1244,24 +1244,67 @@ impl Downloads {
     /// Stops every download as Patina quits. yt-dlp picks up its partial
     /// files the next time; a Jellyfin download's part file goes at once,
     /// and its thread, like those of downloads stopped before that haven't
-    /// ended yet, is given a moment to end.
+    /// ended yet, is given a moment to end. Surviving yt-dlp process groups
+    /// are waited on up to `END_GRACE` and killed before returning so process
+    /// exit cannot abandon them.
     pub fn stop_all(&self) {
         self.section_timer.stop();
         let mut threads = Vec::new();
+        let mut ytdl_children = Vec::new();
         for task in self.tasks.borrow_mut().iter_mut() {
-            if task.active() {
+            let active = task.active();
+            if active {
                 // As Patina quits, a file saved meanwhile needs no row.
-                task.stop();
                 task.state = State::Cancelled;
             }
             match &mut task.job {
-                Job::Ytdl { child, .. } => *child = None,
-                Job::Jellyfin { thread, .. } => threads.extend(thread.take()),
+                Job::Ytdl { child, .. } => {
+                    if let Some(child) = child.take() {
+                        let running = if active {
+                            child.lock().is_ok_and(|mut child| {
+                                matches!(child.try_wait(), Ok(None))
+                                    && crate::platform::end_group(&mut child)
+                            })
+                        } else {
+                            child
+                                .lock()
+                                .is_ok_and(|mut child| matches!(child.try_wait(), Ok(None)))
+                        };
+                        if running {
+                            ytdl_children.push(child);
+                        }
+                    }
+                }
+                Job::Jellyfin { stop, thread, .. } => {
+                    if active && let Some(stop) = stop {
+                        stop.stop();
+                    }
+                    threads.extend(thread.take());
+                }
             }
         }
-        let deadline = Instant::now() + STOP_WAIT;
-        while threads.iter().any(|thread| !thread.is_finished()) && Instant::now() < deadline {
+        let ytdl_deadline = Instant::now() + crate::platform::END_GRACE;
+        let thread_deadline = Instant::now() + STOP_WAIT;
+        loop {
+            ytdl_children.retain(|child| {
+                child
+                    .lock()
+                    .is_ok_and(|mut child| matches!(child.try_wait(), Ok(None)))
+            });
+            let threads_running =
+                Instant::now() < thread_deadline && threads.iter().any(|t| !t.is_finished());
+            let ytdl_waiting = !ytdl_children.is_empty() && Instant::now() < ytdl_deadline;
+            if !threads_running && !ytdl_waiting {
+                break;
+            }
             std::thread::sleep(Duration::from_millis(20));
+        }
+        for child in &ytdl_children {
+            if let Ok(mut child) = child.lock()
+                && matches!(child.try_wait(), Ok(None))
+            {
+                crate::platform::kill_group(&mut child);
+            }
         }
     }
 

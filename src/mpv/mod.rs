@@ -266,6 +266,13 @@ impl Args {
     }
 }
 
+/// Options whose values may carry proxy passwords or yt-dlp credentials
+/// that must stay out of error messages and logs.
+pub fn is_secret_option(name: &str) -> bool {
+    let base = name.strip_prefix("file-local-options/").unwrap_or(name);
+    matches!(base, "http-proxy" | "ytdl-raw-options")
+}
+
 /// An mpv core that has not been initialized yet; options are set here.
 pub struct Builder {
     mpv: Mpv,
@@ -275,12 +282,27 @@ impl Builder {
     pub fn set_option(&self, name: &str, value: impl Into<Value>) -> Result<()> {
         let value = value.into();
         let cname = cstring(name)?;
+        let secret = is_secret_option(name);
+        let context = || {
+            if secret {
+                format!("option {name} (the value is hidden)")
+            } else {
+                format!("option {name}={value:?}")
+            }
+        };
         let code = with_raw_value(&value, |format, data| {
             // SAFETY: the handle is valid; `data` points to a value of `format`
             // that outlives the call, and mpv copies it.
             unsafe { (self.mpv.api.mpv_set_option)(self.mpv.ptr(), cname.as_ptr(), format, data) }
+        })
+        .map_err(|error| {
+            if secret {
+                Error::new(error.code, context())
+            } else {
+                error
+            }
         })?;
-        check(code, || format!("option {name}={value:?}"))
+        check(code, context)
     }
 
     pub fn initialize(self) -> Result<Mpv> {
@@ -370,6 +392,14 @@ impl Mpv {
     ) -> Result<()> {
         let value = value.into();
         let cname = cstring(name)?;
+        let secret = is_secret_option(name);
+        let context = || {
+            if secret {
+                format!("setting {name} (the value is hidden)")
+            } else {
+                format!("setting {name} to {value:?}")
+            }
+        };
         let code = with_raw_value(&value, |format, data| {
             // SAFETY: valid handle; mpv copies the value before returning.
             unsafe {
@@ -381,19 +411,41 @@ impl Mpv {
                     data,
                 )
             }
+        })
+        .map_err(|error| {
+            if secret {
+                Error::new(error.code, context())
+            } else {
+                error
+            }
         })?;
-        check(code, || format!("setting {name} to {value:?}"))
+        check(code, context)
     }
 
     /// Sets a property, waiting for mpv. Never call this on the UI thread.
     pub fn set_property(&self, name: &str, value: impl Into<Value>) -> Result<()> {
         let value = value.into();
         let cname = cstring(name)?;
+        let secret = is_secret_option(name);
+        let context = || {
+            if secret {
+                format!("setting {name} (the value is hidden)")
+            } else {
+                format!("setting {name} to {value:?}")
+            }
+        };
         let code = with_raw_value(&value, |format, data| {
             // SAFETY: valid handle; `data` matches `format` and outlives the call.
             unsafe { (self.api.mpv_set_property)(self.ptr(), cname.as_ptr(), format, data) }
+        })
+        .map_err(|error| {
+            if secret {
+                Error::new(error.code, context())
+            } else {
+                error
+            }
         })?;
-        check(code, || format!("setting {name} to {value:?}"))
+        check(code, context)
     }
 
     /// Sets a property as `set_property` does, with the value left out of
@@ -945,6 +997,18 @@ mod tests {
             .set_property_secret("http-header-fields", &nul)
             .unwrap_err();
         assert!(!error.to_string().contains("abc"), "{error}");
+
+        // Sensitive options (http-proxy, ytdl-raw-options) never quote their
+        // values in option or property errors.
+        let builder = Mpv::builder().unwrap();
+        let err = builder
+            .set_option("http-proxy", "http://user:proxy-secret@host\x00:8080")
+            .unwrap_err();
+        assert!(!err.to_string().contains("proxy-secret"), "{err}");
+        let err = mpv
+            .set_property_async(0, "ytdl-raw-options", "proxy=http://u:ytdl-secret@h\x00")
+            .unwrap_err();
+        assert!(!err.to_string().contains("ytdl-secret"), "{err}");
     }
 
     #[test]

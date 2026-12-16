@@ -374,6 +374,9 @@ struct File<'a> {
 pub struct SavedFeed {
     videos: BTreeMap<VideoId, FeedVideo>,
     channels: BTreeMap<ChannelId, ChannelState>,
+    /// Per-channel index of video IDs in `videos`, so `trim` avoids scanning
+    /// every channel's videos.
+    by_channel: BTreeMap<ChannelId, std::collections::BTreeSet<VideoId>>,
     last_refresh: Option<i64>,
     blocked_at: Option<i64>,
 }
@@ -403,13 +406,23 @@ impl SavedFeed {
             return None;
         }
         let time = |key: &str| value.get(key).and_then(Value::as_i64);
-        let videos = value
+        let videos: BTreeMap<VideoId, FeedVideo> = value
             .get("videos")?
             .as_array()?
             .iter()
             .filter_map(|row| serde_json::from_value::<FeedVideo>(row.clone()).ok())
             .map(|row| (row.video.id.clone(), row))
             .collect();
+        let mut by_channel: BTreeMap<ChannelId, std::collections::BTreeSet<VideoId>> =
+            BTreeMap::new();
+        for (id, row) in &videos {
+            if let Some(channel) = &row.video.channel_id {
+                by_channel
+                    .entry(channel.clone())
+                    .or_default()
+                    .insert(id.clone());
+            }
+        }
         let channels = value
             .get("channels")?
             .as_object()?
@@ -424,6 +437,7 @@ impl SavedFeed {
         Some(Self {
             videos,
             channels,
+            by_channel,
             last_refresh: time("last_refresh"),
             blocked_at: time("blocked_at"),
         })
@@ -596,14 +610,23 @@ impl SavedFeed {
         for mut video in videos {
             // Whatever a row says, it was asked for under this channel.
             video.channel_id = Some(channel.clone());
-            match self.videos.get_mut(&video.id) {
-                Some(known) => known.video.absorb(video, now),
+            let video_id = video.id.clone();
+            match self.videos.get_mut(&video_id) {
+                Some(known) => {
+                    if let Some(prev_channel) = known.video.channel_id.as_ref()
+                        && prev_channel != channel
+                        && let Some(prev_set) = self.by_channel.get_mut(prev_channel)
+                    {
+                        prev_set.remove(&video_id);
+                    }
+                    known.video.absorb(video, now);
+                }
                 None => {
                     if video.live.is_some() {
                         video.live_seen = Some(now);
                     }
                     self.videos.insert(
-                        video.id.clone(),
+                        video_id.clone(),
                         FeedVideo {
                             video,
                             first_seen: now,
@@ -611,16 +634,22 @@ impl SavedFeed {
                     );
                 }
             }
+            self.by_channel
+                .entry(channel.clone())
+                .or_default()
+                .insert(video_id);
         }
         self.trim(channel);
     }
 
     fn trim(&mut self, channel: &ChannelId) {
-        let mut own: Vec<&FeedVideo> = self
-            .videos
-            .values()
-            .filter(|row| row.video.channel_id.as_ref() == Some(channel))
-            .collect();
+        let Some(ids) = self.by_channel.get(channel) else {
+            return;
+        };
+        if ids.len() <= KEEP_PER_CHANNEL {
+            return;
+        }
+        let mut own: Vec<&FeedVideo> = ids.iter().filter_map(|id| self.videos.get(id)).collect();
         if own.len() <= KEEP_PER_CHANNEL {
             return;
         }
@@ -629,6 +658,11 @@ impl SavedFeed {
             .iter()
             .map(|row| row.video.id.clone())
             .collect();
+        if let Some(ids) = self.by_channel.get_mut(channel) {
+            for id in &excess {
+                ids.remove(id);
+            }
+        }
         for id in excess {
             self.videos.remove(&id);
         }
@@ -642,6 +676,7 @@ impl SavedFeed {
     /// Forgets channels no longer subscribed to.
     pub fn keep_channels(&mut self, subscribed: &HashSet<ChannelId>) {
         self.channels.retain(|id, _| subscribed.contains(id));
+        self.by_channel.retain(|id, _| subscribed.contains(id));
         self.videos.retain(|_, row| {
             row.video
                 .channel_id

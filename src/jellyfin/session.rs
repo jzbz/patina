@@ -703,6 +703,12 @@ impl Session {
     /// Another account signed in on the same server before is returned, to
     /// be signed out.
     pub fn add_account(&self, server: Server, token: &str) -> Result<Option<Account>, Error> {
+        if let Some(existing) = self.store.borrow().origin_conflict(&server) {
+            return Err(Error::SignIn(format!(
+                "Another server ({}) is already saved with this server ID.",
+                existing.address
+            )));
+        }
         let client = self.client_for(&server, token)?;
         Ok(self.add_client(server, client))
     }
@@ -797,7 +803,14 @@ impl Session {
         token: String,
         unsaved: impl FnOnce() + 'static,
     ) -> Result<(), Error> {
+        if let Some(existing) = self.store.borrow().origin_conflict(&server) {
+            return Err(Error::SignIn(format!(
+                "Another server ({}) is already saved with this server ID.",
+                existing.address
+            )));
+        }
         let id = server.id.clone();
+        let user_id = server.user_id.clone();
         let client = self.client_for(&server, &token)?;
         let switching = self
             .account(&id)
@@ -812,15 +825,25 @@ impl Session {
             revoke(old, reports);
         }
         let weak = Rc::downgrade(self);
+        let save_server_id = id.clone();
+        let save_user_id = user_id.clone();
         keyring(
             move || store::save_token(&server.id, &server.user_id, &token),
             move |saved| {
                 if let Err(error) = saved {
                     log::warn!("could not save the Jellyfin sign-in: {error}");
-                    if let Some(session) = weak.upgrade()
-                        && !session.told_unsaved.replace(true)
-                    {
-                        unsaved();
+                    if let Some(session) = weak.upgrade() {
+                        // Do not leave jellyfin.json pointing at a user whose
+                        // token was not persisted in the keyring.
+                        session.store.borrow_mut().update(&save_server_id, |saved| {
+                            if saved.user_id == save_user_id {
+                                saved.user_id.clear();
+                                saved.user_name.clear();
+                            }
+                        });
+                        if !session.told_unsaved.replace(true) {
+                            unsaved();
+                        }
                     }
                 }
             },
@@ -848,8 +871,6 @@ impl Session {
         self.notify(&Change::SignedOut(server_id.to_owned()));
     }
 
-    /// The servers Patina knows that have no account signed in now, to
-    /// sign in to again.
     /// The CA file of the saved server at `address`, as typed or as
     /// Patina keeps it: what signing in to it again trusts, and keeps.
     /// There is no setting for it; it is added to the server's entry in
@@ -864,6 +885,8 @@ impl Session {
             .and_then(|server| server.ca_file.clone())
     }
 
+    /// The servers Patina knows that have no account signed in now, to
+    /// sign in to again.
     pub fn known_servers(&self) -> Vec<Server> {
         self.store
             .borrow()
@@ -889,6 +912,8 @@ impl Session {
             return;
         };
         log::info!("{} no longer accepts the sign-in", account.server.name);
+        self.forget_items(server_id);
+        self.clear_images();
         self.expire(server_id);
         forget_token(account);
         self.notify(&Change::Expired(server_id.to_owned()));
@@ -932,6 +957,7 @@ impl Session {
                 server.user_id.clear();
                 server.user_name.clear();
             });
+            self.forget_items(server_id);
             self.clear_images();
             self.notify(&Change::Forgotten(server_id.to_owned()));
         }
@@ -1961,20 +1987,48 @@ mod tests {
         let folder = Folder::new("replace-address");
         let session = session(&folder);
         let mut old_server = server("s1", "u1");
-        old_server.address = "http://old.example:8096".into();
+        old_server.address = "https://media.example/old".into();
         session.add_account(old_server, "old-token").unwrap();
 
         let mut new_server = server("s1", "u1");
-        new_server.address = "https://new.example".into();
+        new_server.address = "https://media.example/new".into();
         session.add_account(new_server, "new-token").unwrap();
 
-        let old_url = Url::parse("http://old.example:8096/Items/1/Images/Primary").unwrap();
+        let old_url = Url::parse("https://media.example/old/Items/1/Images/Primary").unwrap();
         assert!(
             session.clients.for_url(&old_url).is_none(),
-            "old client token must be removed when server address changes"
+            "old client token must be removed when server base path changes"
         );
-        let new_url = Url::parse("https://new.example/Items/1/Images/Primary").unwrap();
+        let new_url = Url::parse("https://media.example/new/Items/1/Images/Primary").unwrap();
         assert!(session.clients.for_url(&new_url).is_some());
+    }
+
+    #[test]
+    fn server_id_collision_from_different_origin_is_refused() {
+        let folder = Folder::new("origin-collision");
+        let session = session(&folder);
+        let mut original = server("s1", "u1");
+        original.address = "https://good.example".into();
+        original.ca_file = Some(PathBuf::from("/etc/ssl/good.pem"));
+        session.store.borrow_mut().add(original);
+
+        let mut spoofed = server("s1", "u2");
+        spoofed.address = "https://evil.example".into();
+        spoofed.ca_file = None;
+        assert!(matches!(
+            session.signed_in_with(spoofed.clone(), "evil-token".into(), || {}),
+            Err(Error::SignIn(_))
+        ));
+        assert!(matches!(
+            session.add_account(spoofed, "evil-token"),
+            Err(Error::SignIn(_))
+        ));
+        let saved = session.server("s1").unwrap();
+        assert_eq!(saved.address, "https://good.example");
+        assert_eq!(
+            saved.ca_file.as_deref(),
+            Some(Path::new("/etc/ssl/good.pem"))
+        );
     }
 
     #[test]

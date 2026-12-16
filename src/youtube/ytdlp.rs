@@ -501,6 +501,9 @@ fn answers(
     tags: &[&str],
     secrets: &[&str],
 ) -> Vec<Result<Value, Error>> {
+    if output.timed_out {
+        return (0..count).map(|_| Err(Failure::Timeout.into())).collect();
+    }
     let text = String::from_utf8_lossy(&output.stdout);
     let mut lines = text.split('\n').filter(|line| !line.trim().is_empty());
     let mut errors: Vec<Option<&str>> = output
@@ -1417,6 +1420,13 @@ mod tests {
         timed.timed_out = true;
         let found = answers(&timed, 1, &["a"], &[]);
         assert_eq!(found[0].as_ref().unwrap_err().kind, Failure::Timeout);
+        // Partial stdout before a timeout must still report Timeout, not parse
+        // truncated lines.
+        let mut partial_timed = output("{\"id\":\"ok\"}\n{\"truncated", "");
+        partial_timed.timed_out = true;
+        let found = answers(&partial_timed, 2, &["a", "b"], &[]);
+        assert_eq!(found[0].as_ref().unwrap_err().kind, Failure::Timeout);
+        assert_eq!(found[1].as_ref().unwrap_err().kind, Failure::Timeout);
     }
 
     #[test]

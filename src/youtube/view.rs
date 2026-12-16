@@ -142,6 +142,7 @@ struct ChannelPage {
     videos: Vec<Video>,
     error: Option<String>,
     working: Option<Cancel>,
+    serial: u64,
 }
 
 /// What of a page's list is in sight, in logical pixels from its top, and how
@@ -250,6 +251,7 @@ pub struct YouTubeController {
     generation: Generation,
     search: RefCell<SearchState>,
     channel: RefCell<Option<ChannelPage>>,
+    channel_serial: Cell<u64>,
     adding: RefCell<Option<Cancel>>,
     tool: RefCell<Option<ToolState>>,
     /// Counts the times the section asked about its yt-dlp (`ask_tool`), so
@@ -399,6 +401,7 @@ impl YouTubeController {
             generation: Generation::default(),
             search: RefCell::new(SearchState::default()),
             channel: RefCell::new(None),
+            channel_serial: Cell::new(0),
             adding: RefCell::new(None),
             tool: RefCell::new(None),
             tool_asked: Cell::new(0),
@@ -492,6 +495,7 @@ impl YouTubeController {
     /// Back at the welcome screen, or the library this was opened over. What is
     /// on its way stops, if no other window shows the section.
     fn leave(&self) {
+        self.update_timer.stop();
         self.stop_work();
         self.session.left();
         self.generation.bump();
@@ -500,15 +504,20 @@ impl YouTubeController {
         self.global().set_shown(false);
     }
 
-    fn stop_work(&self) {
-        if let Some(cancel) = self.search.borrow_mut().working.take() {
-            cancel.cancel();
-        }
+    fn cancel_channel_load(&self) {
+        self.channel_serial.set(self.channel_serial.get() + 1);
         if let Some(page) = &mut *self.channel.borrow_mut()
             && let Some(cancel) = page.working.take()
         {
             cancel.cancel();
         }
+    }
+
+    fn stop_work(&self) {
+        if let Some(cancel) = self.search.borrow_mut().working.take() {
+            cancel.cancel();
+        }
+        self.cancel_channel_load();
         if let Some(cancel) = self.adding.borrow_mut().take() {
             cancel.cancel();
         }
@@ -525,6 +534,7 @@ impl YouTubeController {
 
     /// The window is closing.
     pub fn closed(&self) {
+        self.update_timer.stop();
         if self.is_shown() {
             self.stop_work();
             self.session.left();
@@ -568,6 +578,9 @@ impl YouTubeController {
     // Pages.
 
     fn navigate(&self, id: &str) {
+        if matches!(self.top(), Page::Channel(_)) {
+            self.cancel_channel_load();
+        }
         let page = match id {
             "search" => Page::Search,
             "saved" => Page::Saved,
@@ -582,12 +595,17 @@ impl YouTubeController {
     }
 
     fn back(&self) {
-        // Back from Search is done with it: what it was looking for would
-        // arrive unseen. Going to another page of the bar keeps it coming.
-        let leaving_search = self.top() == Page::Search;
+        // Back from Search or a channel page is done with it: what it was
+        // looking for would arrive unseen.
+        let top = self.top();
+        let leaving_search = top == Page::Search;
+        let leaving_channel = matches!(top, Page::Channel(_));
         let scroll = self.pages.borrow_mut().pop();
         if leaving_search {
             self.stop_search();
+        }
+        if leaving_channel {
+            self.cancel_channel_load();
         }
         match scroll {
             Some(scroll) => {
@@ -947,6 +965,10 @@ impl YouTubeController {
 
     /// A channel someone might subscribe to, from what said so.
     fn channel_of_info(&self, info: &ChannelInfo) -> YouTubeChannel {
+        self.channel_of_info_subscribed(info, self.session.is_subscribed(&info.id))
+    }
+
+    fn channel_of_info_subscribed(&self, info: &ChannelInfo, subscribed: bool) -> YouTubeChannel {
         let followers = info
             .followers
             .map(|count| plural_count(count, "subscriber", "subscribers"));
@@ -968,7 +990,7 @@ impl YouTubeController {
                 info.title.as_str().into()
             },
             detail: detail.into(),
-            subscribed: self.session.is_subscribed(&info.id),
+            subscribed,
             ..Default::default()
         }
     }
@@ -980,7 +1002,7 @@ impl YouTubeController {
         info.handle = channel.handle.clone();
         info.avatar = channel.avatar.clone();
         info.followers = channel.followers;
-        let mut row = self.channel_of_info(&info);
+        let mut row = self.channel_of_info_subscribed(&info, true);
         let state = self.session.channel_state(&channel.id).unwrap_or_default();
         let updated = state.last_ok.map(|at| format!("Updated {}", ago(now - at)));
         row.state = updated
@@ -1138,6 +1160,9 @@ impl YouTubeController {
 
     /// Puts the page's lines in the view, and whatever else it shows.
     fn fill(&self, fill: Fill) {
+        if !self.is_shown() {
+            return;
+        }
         let mut new = self.build_lines();
         place_lines(&mut new);
         self.update_page();
@@ -1158,7 +1183,11 @@ impl YouTubeController {
             self.replace_lines(new, fill);
         }
         self.index_lines();
-        self.update_images();
+        if fill != Fill::Page {
+            let places = self.places.borrow();
+            self.asked.borrow_mut().retain(|id| places.contains_key(id));
+        }
+        self.update_images(true);
     }
 
     /// Changes the lines to these, keeping the pictures they already have.
@@ -1294,62 +1323,93 @@ impl YouTubeController {
             self.fill(Fill::Lines);
         } else if grew {
             self.asked.borrow_mut().clear();
-            self.update_images();
+            self.update_images(false);
         }
     }
 
     fn lines_shown(&self, sight: Sight) {
         if self.sight.replace(sight) != sight {
-            self.update_images();
+            self.update_images(false);
         }
     }
 
     /// The first and last lines in sight.
     fn shown(&self) -> (usize, usize) {
-        let kinds: Vec<SharedString> = self.lines.iter().map(|line| line.kind).collect();
-        self.sight
-            .get()
-            .lines(kinds.iter().map(SharedString::as_str))
+        self.lines.with_lines(|lines| {
+            self.sight
+                .get()
+                .lines(lines.iter().map(|line| line.kind.as_str()))
+        })
     }
 
     /// Gives the lines near those in sight their pictures, and takes them from
-    /// those further away. The view makes only lines among those with them.
-    fn update_images(&self) {
+    /// those further away. On scroll (`full_scan == false`), only visits
+    /// `old_pictured ∪ wanted` without cloning untouched lines.
+    fn update_images(&self, full_scan: bool) {
         let (first, last) = self.shown();
         let wanted = pictured(first, last);
         self.lines.draw_around(first, last, wanted.clone());
-        *self.pictured.borrow_mut() = wanted.clone();
+        let previous = std::mem::replace(&mut *self.pictured.borrow_mut(), wanted.clone());
+        let len = self.lines.row_count();
         let mut asks: Vec<(String, Option<String>)> = Vec::new();
-        for (index, line) in self.lines.iter().enumerate() {
-            let near = wanted.contains(&index);
-            if line.kind == "channel" {
-                let id = line.channel.id.to_string();
-                if near {
-                    if let Some(url) = self.avatars.borrow().get(&id)
-                        && self.asked.borrow_mut().insert(id.clone())
-                    {
-                        asks.push((id, Some(url.clone())));
+        let mut clear_channels: Vec<(usize, YouTubeLine)> = Vec::new();
+        self.lines.with_lines(|lines| {
+            let mut visit = |index: usize| {
+                let Some(line) = lines.get(index) else {
+                    return;
+                };
+                let near = wanted.contains(&index);
+                if line.kind == "channel" {
+                    let id = line.channel.id.as_str();
+                    if near {
+                        if let Some(url) = self.avatars.borrow().get(id)
+                            && self.asked.borrow_mut().insert(id.to_owned())
+                        {
+                            asks.push((id.to_owned(), Some(url.clone())));
+                        }
+                    } else if line.channel.image.size().width > 0 {
+                        let mut cleared = line.clone();
+                        cleared.channel.image = Image::default();
+                        clear_channels.push((index, cleared));
+                        self.asked.borrow_mut().remove(id);
                     }
-                } else if line.channel.image.size().width > 0 {
-                    let mut line = line.clone();
-                    line.channel.image = Image::default();
-                    self.lines.set_row_data(index, line);
-                    self.asked.borrow_mut().remove(&id);
+                }
+                for column in 0..line.cards.row_count() {
+                    let Some(card) = line.cards.row_data(column) else {
+                        continue;
+                    };
+                    let id = card.id.as_str();
+                    if near {
+                        if self.asked.borrow_mut().insert(id.to_owned()) {
+                            asks.push((id.to_owned(), None));
+                        }
+                    } else if card.image.size().width > 0 {
+                        let mut cleared = card.clone();
+                        cleared.image = Image::default();
+                        line.cards.set_row_data(column, cleared);
+                        self.asked.borrow_mut().remove(id);
+                    }
+                }
+            };
+            if full_scan {
+                for index in 0..len {
+                    visit(index);
+                }
+            } else {
+                let old_end = previous.end.min(len);
+                for index in previous.start.min(old_end)..old_end {
+                    if !wanted.contains(&index) {
+                        visit(index);
+                    }
+                }
+                let new_end = wanted.end.min(len);
+                for index in wanted.start.min(new_end)..new_end {
+                    visit(index);
                 }
             }
-            for (column, card) in line.cards.iter().enumerate() {
-                let id = card.id.to_string();
-                if near {
-                    if self.asked.borrow_mut().insert(id.clone()) {
-                        asks.push((id, None));
-                    }
-                } else if card.image.size().width > 0 {
-                    let mut card = card.clone();
-                    card.image = Image::default();
-                    line.cards.set_row_data(column, card);
-                    self.asked.borrow_mut().remove(&id);
-                }
-            }
+        });
+        for (index, line) in clear_channels {
+            self.lines.set_row_data(index, line);
         }
         for (id, avatar) in asks {
             match avatar {
@@ -1662,11 +1722,13 @@ impl YouTubeController {
             .into_iter()
             .filter(|video| video.channel_id.as_ref() == Some(&channel))
             .collect();
+        self.cancel_channel_load();
         *self.channel.borrow_mut() = Some(ChannelPage {
             info,
             videos,
             error: None,
             working: None,
+            serial: 0,
         });
         let scroll = self.global().get_scroll_offset();
         self.pages
@@ -1700,11 +1762,14 @@ impl YouTubeController {
     }
 
     fn load_channel(&self, id: &ChannelId) {
+        let serial = self.channel_serial.get() + 1;
+        self.channel_serial.set(serial);
         if let Some(page) = &mut *self.channel.borrow_mut() {
             if let Some(cancel) = page.working.take() {
                 cancel.cancel();
             }
             page.error = None;
+            page.serial = serial;
             page.working = Some(Cancel::default());
         }
         let weak = self.this.clone();
@@ -1713,21 +1778,25 @@ impl YouTubeController {
             .session
             .channel_page(&(self.prefs)(), id, move |answer| {
                 if let Some(this) = weak.upgrade() {
-                    this.channel_arrived(&asked, answer);
+                    this.channel_arrived(&asked, serial, answer);
                 }
             });
         if let Some(page) = &mut *self.channel.borrow_mut()
+            && page.serial == serial
             && page.working.is_some()
         {
             page.working = Some(cancel);
         }
     }
 
-    fn channel_arrived(&self, id: &ChannelId, answer: Result<super::Listing, Error>) {
+    fn channel_arrived(&self, id: &ChannelId, serial: u64, answer: Result<super::Listing, Error>) {
         let now = crate::settings::now() as i64;
         {
             let mut page = self.channel.borrow_mut();
-            let Some(page) = page.as_mut().filter(|page| page.info.id == *id) else {
+            let Some(page) = page
+                .as_mut()
+                .filter(|page| page.info.id == *id && page.serial == serial)
+            else {
                 return;
             };
             page.working = None;
@@ -2061,13 +2130,15 @@ impl YouTubeController {
     /// Changes the lines soon, at most so often: an update's answers come one
     /// per channel.
     fn update_soon(&self) {
-        if self.update_timer.running() {
+        if !self.is_shown() || self.update_timer.running() {
             return;
         }
         let weak = self.this.clone();
         self.update_timer
             .start(TimerMode::SingleShot, UPDATE_EVERY, move || {
-                if let Some(this) = weak.upgrade() {
+                if let Some(this) = weak.upgrade()
+                    && this.is_shown()
+                {
                     this.fill(Fill::InPlace);
                 }
             });
@@ -3222,8 +3293,10 @@ mod tests {
             let mut info = ChannelInfo::new(id.clone());
             info.title = "Described".to_owned();
             info.avatar = Some("https://yt3.ggpht.com/picture".to_owned());
+            let serial = controller.channel_serial.get();
             controller.channel_arrived(
                 &id,
+                serial,
                 Ok(super::super::Listing {
                     channel: Some(info),
                     videos: Vec::new(),
@@ -4909,8 +4982,10 @@ mod tests {
         let id = ChannelId::parse(A).unwrap();
         let mut info = ChannelInfo::new(id.clone());
         info.title = "Channel".to_owned();
+        let serial = controller.channel_serial.get();
         controller.channel_arrived(
             &id,
+            serial,
             Ok(super::super::Listing {
                 channel: Some(info),
                 videos: (0..80)

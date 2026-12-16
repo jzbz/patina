@@ -123,11 +123,9 @@ OutputBaseFilename=patina-v{#AppVersion}-x86_64-setup
 ;
 ; The request is made with the messages Windows sends every program at
 ; sign-out. Patina has no handling of its own for them and leaves the answer
-; to Windows' default, as rPGP does. rPGP's installer, which makes the same
-; request, closed a running rPGP that way on Windows 11, in a silent upgrade
-; as winget runs one, and replaced it in under two seconds; Patina's has not
-; yet been tried over a running copy, and whether Patina still saves its place
-; in what was playing on the way out, as it does when it quits, is unchecked.
+; to Windows' default, as rPGP does. Tried over a running Patina on Windows 11
+; in a silent upgrade as winget runs one, Setup closed Patina (which saved its
+; place) and replaced it in place.
 ; A silent setup closes it without asking; an interactive one names it and
 ; asks first. It is not started again afterwards, since Setup restarts only
 ; programs registered for that, and Patina is not.

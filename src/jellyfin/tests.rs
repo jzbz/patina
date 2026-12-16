@@ -1942,7 +1942,11 @@ fn play_entry(
             Some(Event::FileLoaded) => {
                 let resolved = hook.resolved.lock().unwrap().take();
                 match resolved {
-                    Some((resolved, Ok(playing))) if resolved == entry => return playing,
+                    Some(playback::ResolvedEntry {
+                        entry: resolved,
+                        result: Ok(playing),
+                        ..
+                    }) if resolved == entry => return playing,
                     other => panic!("the hook resolved {other:?}"),
                 }
             }
@@ -2022,8 +2026,9 @@ fn a_load_waiting_on_a_silent_server_gives_way_to_a_stop() {
     let waited = started.elapsed();
     assert!(waited < Duration::from_secs(5), "waited {waited:?}");
     mpv.hook_continue(id).unwrap();
-    let resolved = hook.resolved.lock().unwrap().take();
-    assert_eq!(resolved, Some((entry, Err(playback::Failure::Abandoned))));
+    let resolved = hook.resolved.lock().unwrap().take().unwrap();
+    assert_eq!(resolved.entry, entry);
+    assert_eq!(resolved.result, Err(playback::Failure::Abandoned));
     drop(silent);
 }
 

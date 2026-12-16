@@ -700,11 +700,16 @@ impl TrickplayInfo {
     /// decodes: they come from the server, and are worked out in u64 so
     /// that no size overflows.
     pub fn locate(&self, seconds: f64) -> Option<(u32, u32, u32)> {
+        const MAX_THUMBNAIL_SIDE: u64 = 1024;
         let [width, height, across, down] =
             [self.width, self.height, self.tile_width, self.tile_height].map(u64::from);
         let largest = u64::from(super::images::MAX_SIDE);
         if self.interval == 0
             || self.thumbnail_count == 0
+            || width == 0
+            || height == 0
+            || width > MAX_THUMBNAIL_SIDE
+            || height > MAX_THUMBNAIL_SIDE
             || across == 0
             || down == 0
             || across * width > largest

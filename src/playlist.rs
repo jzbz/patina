@@ -200,7 +200,7 @@ pub fn m3u(entries: &[(String, String)]) -> String {
 }
 
 /// The sources in pasted text: one per line, as paths, file:// URIs or
-/// URLs; blank lines and anything else are skipped.
+/// network stream URLs; blank lines and anything else are skipped.
 pub fn pasted_sources(text: &str) -> Vec<String> {
     text.lines()
         .map(str::trim)
@@ -209,7 +209,8 @@ pub fn pasted_sources(text: &str) -> Vec<String> {
             if let Some(path) = file_uri_path(line) {
                 Some(path)
             } else {
-                let source = crate::util::is_url(line) || std::path::Path::new(line).is_absolute();
+                let source = crate::scheme::is_network_stream(line)
+                    || std::path::Path::new(line).is_absolute();
                 source.then(|| line.to_owned())
             }
         })
@@ -383,6 +384,32 @@ mod tests {
         assert_eq!(
             pasted_sources(&text),
             [&*path, "/media/c d.mkv", "https://example.com/v"]
+        );
+    }
+
+    #[test]
+    fn pasted_text_rejects_mpv_internal_and_non_stream_protocols() {
+        let text = [
+            "av://lavfi:testsrc",
+            "edl://%12%file:///etc/passwd",
+            "memory://hello",
+            "jellyfin://server/item",
+            "fd://0",
+            "javascript:alert(1)",
+            "http://example.com/a.mp4",
+            "https://example.com/b.m3u8",
+            "rtsp://example.com/live",
+            "file:///media/local.mkv",
+        ]
+        .join("\n");
+        assert_eq!(
+            pasted_sources(&text),
+            [
+                "http://example.com/a.mp4",
+                "https://example.com/b.m3u8",
+                "rtsp://example.com/live",
+                "/media/local.mkv",
+            ]
         );
     }
 

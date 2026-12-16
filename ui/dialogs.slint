@@ -85,6 +85,9 @@ export component PromptDialog inherits Modal {
                 root.cancel();
                 return accept;
             }
+            if event.text == Key.Tab || event.text == Key.Backtab {
+                return accept;
+            }
             return reject;
         }
 
@@ -295,6 +298,9 @@ export component OnlineSubtitlesDialog inherits Modal {
         key-pressed(event) => {
             if event.text == Key.Escape {
                 root.cancel();
+                return accept;
+            }
+            if event.text == Key.Tab || event.text == Key.Backtab {
                 return accept;
             }
             return reject;

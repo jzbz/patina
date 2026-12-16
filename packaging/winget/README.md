@@ -6,7 +6,7 @@ the first submission has to come from somewhere, and package metadata that
 strangers read before installing is worth writing deliberately rather than
 generating blind. 0.1.0 was submitted on 2026-11-12 as
 microsoft/winget-pkgs#478978 and waits for a moderator's review. `manifest/`
-holds what was submitted, written to the checklist below; its
+holds the `0.2.0` manifest written to the checklist below; its
 `InstallerSha256` and `ReleaseDate` can only be filled in once a release is
 published and its `SHA256SUMS` signed.
 
@@ -49,7 +49,7 @@ terminal that runs plain `patina` will not find it.
 
 ## File types and links
 
-The installer manifest lists `FileExtensions`, the 63 extensions in the first
+The installer manifest lists `FileExtensions`, the 66 extensions in the first
 column of `packaging/media-types.tsv`, and `Protocols: [patina]`. Both are
 metadata only: winget registers nothing for them, and neither does the
 installer. Patina registers its file types and `patina://` links itself, per

@@ -189,6 +189,8 @@ pub struct Session {
     resume: Cell<Option<i64>>,
     /// Channels added while it is, to fetch after it.
     waiting: RefCell<Vec<ChannelId>>,
+    /// A full or due refresh asked for while a single-channel fetch was running.
+    pending_refresh: Cell<Option<PendingRefresh>>,
     /// Channels' descriptions changed since they were last saved.
     channels_changed: Cell<bool>,
     /// The feed has changed since it was last saved.
@@ -237,6 +239,13 @@ pub struct Session {
     /// as `SavedVideo::tries` counts for a saved video. Only for this run:
     /// the history is the app's, and keeps nothing of the section's.
     history_tries: RefCell<HashMap<VideoId, u8>>,
+}
+
+/// A full or due refresh requested while a single-channel fetch was active.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PendingRefresh {
+    Due,
+    Full,
 }
 
 /// Seconds since the Unix epoch, as the store keeps time.
@@ -355,6 +364,7 @@ impl Session {
             checking: Cell::new(None),
             resume: Cell::new(None),
             waiting: RefCell::new(Vec::new()),
+            pending_refresh: Cell::new(None),
             channels_changed: Cell::new(false),
             feed_changed: Cell::new(false),
             saved_at: Cell::new(Instant::now()),
@@ -673,6 +683,10 @@ impl Session {
     /// down, this is looked at again as it ends.
     fn ask_what_is_due(self: &Rc<Self>, prefs: &Preferences) {
         if self.is_refreshing() {
+            if self.checking.get().is_none() && self.pending_refresh.get().is_none() {
+                self.pending_refresh.set(Some(PendingRefresh::Due));
+                *self.latest_prefs.borrow_mut() = Some(prefs.clone());
+            }
             return;
         }
         let channels: Vec<ChannelId> = self
@@ -701,6 +715,10 @@ impl Session {
     /// Fetches every channel's newest videos, unless that is happening already.
     pub fn refresh(self: &Rc<Self>, prefs: &Preferences) {
         if self.is_refreshing() {
+            if self.checking.get().is_none() {
+                self.pending_refresh.set(Some(PendingRefresh::Full));
+                *self.latest_prefs.borrow_mut() = Some(prefs.clone());
+            }
             return;
         }
         let channels: Vec<ChannelId> = self
@@ -837,6 +855,7 @@ impl Session {
         self.save_progress();
         self.notify(Change::RefreshFinished);
         let waiting = std::mem::take(&mut *self.waiting.borrow_mut());
+        let pending = self.pending_refresh.take();
         // Nothing starts behind a section no window shows: what this leaves
         // undone is due the next time it opens.
         if self.viewers.get() == 0 || self.closing.get() {
@@ -877,8 +896,15 @@ impl Session {
                 }
                 None => self.ask_what_is_due(&prefs),
             }
+        } else if pending == Some(PendingRefresh::Full) {
+            self.refresh(&prefs);
         } else if !waiting.is_empty() {
+            if pending.is_some() {
+                self.pending_refresh.set(pending);
+            }
             self.fetch_channels(&prefs, waiting, None);
+        } else if pending == Some(PendingRefresh::Due) {
+            self.ask_what_is_due(&prefs);
         } else {
             self.enrich_feed_with(&prefs, enrich_source);
         }
@@ -970,6 +996,7 @@ impl Session {
             cancel.cancel();
         }
         self.waiting.borrow_mut().clear();
+        self.pending_refresh.set(None);
         self.stop_details();
     }
 

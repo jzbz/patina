@@ -93,31 +93,16 @@ fn run(
         .map(|dir| dir.join(format!("{:016x}.thumbs", cache_key(request, &metadata))));
 
     if let Some(file) = &cache_file
-        && let Some(thumbnails) = read_cache(file)
+        && let Some(count) = read_cache(file, cancel, sender)
     {
-        // Mark it recently used, for eviction.
-        if let Ok(handle) = std::fs::File::options().write(true).open(file) {
-            let _ = handle.set_modified(SystemTime::now());
-        }
-        let count = thumbnails.iter().flatten().count();
-        for (index, thumbnail) in thumbnails.into_iter().enumerate() {
-            if let Some(thumbnail) = thumbnail
-                && sender
-                    .send_blocking(Update::Ready(index, thumbnail))
-                    .is_err()
-            {
-                break;
-            }
-        }
         return Ok(count);
     }
 
-    let thumbnails = generate(request, cancel, sender)?;
-    let count = thumbnails.iter().flatten().count();
+    let (count, jpegs) = generate(request, cancel, sender)?;
     if let (Some(file), false) = (&cache_file, cancel.load(Ordering::Relaxed))
         && count > 0
     {
-        write_cache(file, &thumbnails);
+        write_cache(file, &jpegs);
         if let Some(dir) = &request.cache_dir {
             evict(dir, request.cache_limit_bytes);
         }
@@ -145,11 +130,13 @@ impl FrameSignal {
     }
 }
 
+type EncodedThumbnails = Vec<Option<Vec<u8>>>;
+
 fn generate(
     request: &Request,
     cancel: &AtomicBool,
     sender: &async_channel::Sender<Update>,
-) -> Result<Vec<Option<Thumbnail>>, String> {
+) -> Result<(usize, EncodedThumbnails), String> {
     let builder = Mpv::builder()?;
     for (name, value) in [
         ("vo", "libmpv"),
@@ -219,9 +206,11 @@ fn generate(
     let width = request.width.max(16);
     let height = height_for(width, dw, dh);
 
-    let mut thumbnails = vec![None; COUNT];
+    let cache_enabled = request.cache_dir.is_some();
+    let mut jpegs = vec![None; COUNT];
+    let mut count = 0usize;
     let mut pixels = vec![0u8; width as usize * height as usize * 4];
-    for (index, slot) in thumbnails.iter_mut().enumerate() {
+    for (index, slot) in jpegs.iter_mut().enumerate() {
         if cancel.load(Ordering::Relaxed) {
             break;
         }
@@ -256,7 +245,10 @@ fn generate(
             height,
             rgba,
         };
-        *slot = Some(thumbnail.clone());
+        if cache_enabled {
+            *slot = encode_jpeg(&thumbnail);
+        }
+        count += 1;
         if sender
             .send_blocking(Update::Ready(index, thumbnail))
             .is_err()
@@ -268,7 +260,7 @@ fn generate(
     // The render context must go before the core it renders.
     drop(context);
     let _ = mpv.command(&["quit"]);
-    Ok(thumbnails)
+    Ok((count, jpegs))
 }
 
 /// The height of a thumbnail `width` pixels wide, for a video displayed at
@@ -340,34 +332,35 @@ fn cache_key(request: &Request, metadata: &std::fs::Metadata) -> u64 {
     hash
 }
 
+fn encode_jpeg(thumbnail: &Thumbnail) -> Option<Vec<u8>> {
+    let rgb: Vec<u8> = thumbnail
+        .rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|pixel| [pixel[0], pixel[1], pixel[2]])
+        .collect();
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 85)
+        .encode(
+            &rgb,
+            thumbnail.width,
+            thumbnail.height,
+            image::ExtendedColorType::Rgb8,
+        )
+        .ok()?;
+    Some(jpeg)
+}
+
 /// Cache layout: magic, count, then per thumbnail a little-endian length
 /// and that many bytes of JPEG (0 for a missing thumbnail).
-fn write_cache(file: &Path, thumbnails: &[Option<Thumbnail>]) {
-    let encode = |thumbnail: &Thumbnail| -> Option<Vec<u8>> {
-        let rgb: Vec<u8> = thumbnail
-            .rgba
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .flat_map(|pixel| [pixel[0], pixel[1], pixel[2]])
-            .collect();
-        let mut jpeg = Vec::new();
-        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 85)
-            .encode(
-                &rgb,
-                thumbnail.width,
-                thumbnail.height,
-                image::ExtendedColorType::Rgb8,
-            )
-            .ok()?;
-        Some(jpeg)
-    };
+fn write_cache(file: &Path, jpegs: &[Option<Vec<u8>>]) {
     let mut data = CACHE_MAGIC.to_vec();
-    data.extend_from_slice(&(thumbnails.len() as u32).to_le_bytes());
-    for thumbnail in thumbnails {
-        let jpeg = thumbnail.as_ref().and_then(encode).unwrap_or_default();
-        data.extend_from_slice(&(jpeg.len() as u32).to_le_bytes());
-        data.extend_from_slice(&jpeg);
+    data.extend_from_slice(&(jpegs.len() as u32).to_le_bytes());
+    for jpeg in jpegs {
+        let bytes = jpeg.as_deref().unwrap_or_default();
+        data.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+        data.extend_from_slice(bytes);
     }
     // read_cache would turn it down, and writing it would only push other
     // files out of the cache.
@@ -392,7 +385,11 @@ fn write_cache(file: &Path, thumbnails: &[Option<Thumbnail>]) {
     }
 }
 
-fn read_cache(file: &Path) -> Option<Vec<Option<Thumbnail>>> {
+fn read_cache(
+    file: &Path,
+    cancel: &AtomicBool,
+    sender: &async_channel::Sender<Update>,
+) -> Option<usize> {
     let handle = std::fs::File::open(file).ok()?;
     if handle.metadata().ok()?.len() > CACHE_FILE_LIMIT {
         return None;
@@ -411,15 +408,38 @@ fn read_cache(file: &Path) -> Option<Vec<Option<Thumbnail>>> {
     if count != COUNT {
         return None;
     }
-    let mut thumbnails = Vec::with_capacity(count);
+    // Validate frame boundaries before streaming so a truncated file falls
+    // back cleanly to generation.
+    let mut frames = Vec::with_capacity(count);
     for _ in 0..count {
         let (length, tail) = rest.split_first_chunk::<4>()?;
         let length = u32::from_le_bytes(*length) as usize;
         let (jpeg, tail) = tail.split_at_checked(length)?;
         rest = tail;
-        thumbnails.push((length > 0).then(|| decode(jpeg)).flatten());
+        frames.push(jpeg);
     }
-    Some(thumbnails)
+    // Mark it recently used, for eviction.
+    if let Ok(handle) = std::fs::File::options().write(true).open(file) {
+        let _ = handle.set_modified(SystemTime::now());
+    }
+    let mut delivered = 0usize;
+    for (index, jpeg) in frames.into_iter().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        if !jpeg.is_empty()
+            && let Some(thumbnail) = decode(jpeg)
+        {
+            delivered += 1;
+            if sender
+                .send_blocking(Update::Ready(index, thumbnail))
+                .is_err()
+            {
+                break;
+            }
+        }
+    }
+    Some(delivered)
 }
 
 fn decode(jpeg: &[u8]) -> Option<Thumbnail> {
@@ -611,7 +631,9 @@ mod tests {
             .set_len(data.len() as u64 + CACHE_FILE_LIMIT + 4 * (COUNT as u64 - 1))
             .unwrap();
         drop(handle);
-        assert!(read_cache(&file).is_none());
+        let (sender, _receiver) = async_channel::unbounded();
+        let cancel = AtomicBool::new(false);
+        assert!(read_cache(&file, &cancel, &sender).is_none());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

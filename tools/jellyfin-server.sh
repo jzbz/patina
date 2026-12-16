@@ -228,7 +228,7 @@ wait_until_ready() {
       tail -n 20 "$DIR/log/console.log" >&2
       die "the server exited while starting; its logs are in $DIR/log"
     fi
-    health=$(curl -s --max-time 2 "$URL/health" || true)
+    health=$(curl -s --noproxy '*' --max-time 2 "$URL/health" || true)
     case $health in
       Healthy) break ;;
       Unhealthy)
@@ -338,7 +338,7 @@ api() {
   fi
   # The pipe is opened here, on curl's own line, so that it is still open
   # when curl reads it.
-  curl "${args[@]}" -H @<(printf 'Authorization: %s\n' "$auth") "$URL$2"
+  curl --noproxy '*' "${args[@]}" -H @<(printf 'Authorization: %s\n' "$auth") "$URL$2"
 }
 
 # sign_in USER PASSWORD: sets TOKEN.

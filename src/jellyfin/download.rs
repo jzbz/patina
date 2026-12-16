@@ -599,6 +599,10 @@ impl Stop {
         self.stopped.load(Ordering::SeqCst)
     }
 
+    pub fn flag(&self) -> &AtomicBool {
+        &self.stopped
+    }
+
     /// One whose download has saved its file, for the Downloads window's
     /// tests.
     #[cfg(test)]
@@ -768,7 +772,9 @@ fn download(
     stop: &Stop,
     mut progress: impl FnMut(Progress),
 ) -> Result<PathBuf, Failure> {
-    let mut download = client.download(item_id).map_err(Failure::Server)?;
+    let mut download = client
+        .download_with_stop(item_id, Some(stop.flag()))
+        .map_err(Failure::Server)?;
     if stop.stopped() {
         return Err(Failure::Cancelled);
     }

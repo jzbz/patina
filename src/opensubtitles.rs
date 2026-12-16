@@ -434,7 +434,11 @@ impl Client {
                     {
                         return Err(Error::Network("refused unsafe redirect".into()));
                     }
-                    authorized = authorized && initial.origin() == next.origin();
+                    let same_origin = initial.origin() == next.origin();
+                    if !same_origin && (cur_body.is_some() || cur_method == "POST") {
+                        return Err(Error::Network("refused unsafe redirect".into()));
+                    }
+                    authorized = authorized && same_origin;
                     if matches!(status, 301..=303) && cur_method != "HEAD" {
                         cur_method = "GET".into();
                         cur_body = None;
@@ -1276,5 +1280,54 @@ mod tests {
         );
         origin_thread.join().unwrap();
         target_thread.join().unwrap();
+    }
+
+    #[test]
+    fn cross_origin_redirect_refuses_to_forward_post_body() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        for status in [307u16, 308u16] {
+            let target_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            target_listener.set_nonblocking(true).unwrap();
+            let target_addr = target_listener.local_addr().unwrap();
+            let hit = Arc::new(AtomicBool::new(false));
+            let hit_clone = Arc::clone(&hit);
+
+            let origin_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let origin_addr = origin_listener.local_addr().unwrap();
+            let redirect_to = format!("http://{target_addr}/steal");
+            let origin_thread = std::thread::spawn(move || {
+                let (mut stream, _) = origin_listener.accept().unwrap();
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf);
+                let resp = format!(
+                    "HTTP/1.1 {status} Redirect\r\nLocation: {redirect_to}\r\nContent-Length: 0\r\n\r\n"
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            });
+
+            let api = format!("http://{origin_addr}");
+            let c = client(&api, None);
+            let body = serde_json::json!({
+                "username": "alice",
+                "password": "top-secret-password",
+            });
+            let result = c.request("POST", "login", &[], Some(body.to_string()));
+            assert!(
+                matches!(result, Err(Error::Network(_))),
+                "HTTP {status} cross-origin POST redirect should fail"
+            );
+            if target_listener.accept().is_ok() {
+                hit_clone.store(true, Ordering::SeqCst);
+            }
+            assert!(
+                !hit.load(Ordering::SeqCst),
+                "HTTP {status} cross-origin POST redirect contacted off-origin target"
+            );
+            origin_thread.join().unwrap();
+        }
     }
 }

@@ -54,8 +54,8 @@ and it turns off Inno Setup's RedirectionGuard, which the script says why.
   5, which winget's default return codes for an Inno installer map to
   cancelled by the user, so winget says the upgrade was cancelled, though
   nobody cancelled it. Closing Patina and running the upgrade again fixes
-  it. That is how rPGP's identical setting behaved on a test machine;
-  Patina has not yet been upgraded over a running copy.
+  it. Tried over a running Patina on a Windows 11 VM, the silent upgrade
+  closed Patina (which saved its place) and replaced it in place.
 - Uninstalling starts with `patina.exe --remove-file-types`, run hidden from
   the installed folder before anything is deleted. It does what Preferences
   › Utilities › Remove Patina's File Types does: it removes the keys under

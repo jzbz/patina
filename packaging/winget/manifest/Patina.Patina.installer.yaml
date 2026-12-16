@@ -33,6 +33,8 @@ FileExtensions:
 - divx
 - dv
 - f4v
+- flc
+- fli
 - flv
 - h264
 - hevc
@@ -52,6 +54,7 @@ FileExtensions:
 - qt
 - rm
 - rmvb
+- rv
 - ts
 - vob
 - webm

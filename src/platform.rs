@@ -5,8 +5,23 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn spawn(command: &mut Command) {
-    if let Err(error) = no_console(command).spawn() {
-        log::warn!("could not run {:?}: {error}", command.get_program());
+    match no_console(command).spawn() {
+        Ok(mut child) => {
+            #[cfg(unix)]
+            {
+                if let Err(error) = std::thread::Builder::new()
+                    .name("reap-launcher".into())
+                    .spawn(move || {
+                        let _ = child.wait();
+                    })
+                {
+                    log::debug!("could not reap {:?}: {error}", command.get_program());
+                }
+            }
+            #[cfg(not(unix))]
+            let _ = &mut child;
+        }
+        Err(error) => log::warn!("could not run {:?}: {error}", command.get_program()),
     }
 }
 

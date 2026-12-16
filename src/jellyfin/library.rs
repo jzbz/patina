@@ -40,6 +40,8 @@ const GRID_PAGE: u32 = 100;
 /// Cards in one of Home's rows, an item page's rows, and search's.
 const ROW_LIMIT: u32 = 16;
 const SEARCH_LIMIT: u32 = 24;
+/// Maximum number of top-level library views accepted from `/UserViews`.
+const MAX_VIEWS: usize = 64;
 /// Typing pauses this long before a search goes out.
 const SEARCH_DELAY: Duration = Duration::from_millis(300);
 /// What a grid splits into until the view says how many fit.
@@ -819,6 +821,7 @@ fn primary(item: &BaseItemDto) -> Option<Picture> {
         .primary_image_aspect_ratio
         .map(|ratio| ratio as f32)
         .filter(|ratio| ratio.is_finite() && *ratio > 0.0)
+        .map(|ratio| ratio.clamp(0.25, 4.0))
         .unwrap_or_else(|| default_aspect(item.kind));
     Some(Picture {
         item: item.id.clone(),
@@ -1820,6 +1823,13 @@ struct GridState {
     window: (usize, usize),
 }
 
+/// Which boolean mark a `mark()` call toggles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum MarkKind {
+    Played,
+    Favorite,
+}
+
 pub struct LibraryController {
     session: Rc<Session>,
     window: PlayerWindow,
@@ -1827,6 +1837,12 @@ pub struct LibraryController {
     this: Weak<LibraryController>,
     /// The server this window shows, by id.
     server: RefCell<Option<String>>,
+    /// The signed-in user id for `server`, so user switches on the same
+    /// server trigger a full reset in every open window.
+    user: RefCell<Option<String>>,
+    /// Per-(item_id, MarkKind) sequence numbers so stale mark replies cannot
+    /// clobber newer toggles or overwrite the other boolean.
+    mark_seq: RefCell<HashMap<(String, MarkKind), u64>>,
     /// A playback's end changed what the page shows while the window
     /// still played: it loads again once the window shows it
     /// (`shown_again`).
@@ -1906,6 +1922,8 @@ impl LibraryController {
             player,
             this: this.clone(),
             server: RefCell::new(None),
+            user: RefCell::new(None),
+            mark_seq: RefCell::new(HashMap::new()),
             stale: Cell::new(false),
             me: RefCell::new(None),
             me_asked: Cell::new(false),
@@ -1969,6 +1987,15 @@ impl LibraryController {
     fn account(&self) -> Option<Account> {
         let server = self.server.borrow().clone()?;
         self.session.account(&server)
+    }
+
+    fn is_active_account(&self, server_id: &str, user_id: &str) -> bool {
+        self.server.borrow().as_deref() == Some(server_id)
+            && self.user.borrow().as_deref() == Some(user_id)
+            && self
+                .session
+                .account(server_id)
+                .is_some_and(|account| account.server.user_id == user_id)
     }
 
     fn top(&self) -> Option<Page> {
@@ -2089,14 +2116,18 @@ impl LibraryController {
     /// screen or signed in to there, so it starts on the welcome screen,
     /// and goes back to it when its server goes.
     fn refresh_session(&self) {
-        let current = self.server.borrow().clone();
-        let next = current
-            .clone()
-            .filter(|id| self.session.account(id).is_some());
-        if next != current {
-            *self.server.borrow_mut() = next;
+        let current_server = self.server.borrow().clone();
+        let current_user = self.user.borrow().clone();
+        let next_account = current_server
+            .as_deref()
+            .and_then(|id| self.session.account(id));
+        let next_server = next_account.as_ref().map(|a| a.server.id.clone());
+        let next_user = next_account.as_ref().map(|a| a.server.user_id.clone());
+        if next_server != current_server || next_user != current_user {
+            *self.server.borrow_mut() = next_server;
+            *self.user.borrow_mut() = next_user;
             self.server_changed();
-        } else if next.is_none() && self.sign_in.borrow().is_none() {
+        } else if next_server.is_none() && self.sign_in.borrow().is_none() {
             self.pages.borrow_mut().set(Vec::new());
             self.set_nav();
             self.show_page();
@@ -2109,15 +2140,19 @@ impl LibraryController {
     /// without one, leaving signing in on top if it is under way.
     fn server_changed(&self) {
         self.bar_generation.bump();
+        self.play_request.set(self.play_request.get() + 1);
         self.me.borrow_mut().take();
         self.me_asked.set(false);
         self.views.borrow_mut().clear();
+        self.mark_seq.borrow_mut().clear();
+        let account = self.account();
+        *self.user.borrow_mut() = account.as_ref().map(|a| a.server.user_id.clone());
         let library = self.library();
         library.set_user_image(Image::default());
         // Until the account's policy says it may.
         library.set_can_download(false);
         let signing_in = self.sign_in.borrow().is_some();
-        match self.account() {
+        match account {
             Some(account) => {
                 library.set_signed_in(true);
                 library.set_server_name(account.server.name.clone().into());
@@ -2260,6 +2295,7 @@ impl LibraryController {
         let client = account.client.clone();
         let asked = account.client.clone();
         let server_id = account.server.id.clone();
+        let user_id = account.server.user_id.clone();
         let weak = self.this.clone();
         background(
             "jellyfin",
@@ -2268,7 +2304,10 @@ impl LibraryController {
                 let Some(this) = weak.upgrade() else {
                     return;
                 };
-                if this.server.borrow().as_deref() != Some(&server_id) {
+                if !this.is_active_account(&server_id, &user_id) {
+                    if matches!(me, Err(Error::Unauthorized)) {
+                        this.session.unauthorized(&server_id, &asked);
+                    }
                     return;
                 }
                 match me {
@@ -2320,7 +2359,22 @@ impl LibraryController {
                 library.set_user_image(image);
             }
         }
+        let excluded = me.configuration.latest_items_excludes.clone();
         *self.me.borrow_mut() = Some(me);
+        // If `/Users/Me` arrived after `/UserViews` on Home, drop any excluded
+        // "Latest in …" rows that were already added.
+        if !excluded.is_empty() && self.top() == Some(Page::Home) {
+            let mut index = self.rows.row_count();
+            while index > 0 {
+                index -= 1;
+                if let Some(row) = self.rows.row_data(index)
+                    && let Some(view_id) = row.id.strip_prefix("latest-")
+                    && excluded.iter().any(|id| id == view_id)
+                {
+                    self.rows.remove(index);
+                }
+            }
+        }
     }
 
     // Pages.
@@ -2596,6 +2650,7 @@ impl LibraryController {
         self.cancel_flow();
         self.leave_error();
         self.server.borrow_mut().take();
+        self.user.borrow_mut().take();
         self.server_changed();
         self.update_servers();
         self.update_shown();
@@ -2646,6 +2701,7 @@ impl LibraryController {
         };
         let weak = self.this.clone();
         let server_id = account.server.id;
+        let user_id = account.server.user_id;
         let client = account.client;
         session::load(
             move || client.views(),
@@ -2654,7 +2710,7 @@ impl LibraryController {
                     return;
                 };
                 let known = !this.views.borrow().is_empty();
-                if known || this.server.borrow().as_deref() != Some(server_id.as_str()) {
+                if known || !this.is_active_account(&server_id, &user_id) {
                     return;
                 }
                 match result {
@@ -2663,6 +2719,7 @@ impl LibraryController {
                             .items
                             .into_iter()
                             .filter(|view| Collection::of(view.collection_type).is_some())
+                            .take(MAX_VIEWS)
                             .collect();
                         this.set_nav();
                     }
@@ -2744,10 +2801,11 @@ impl LibraryController {
             false,
             |client| client.resume(&resume_query()),
             |this, page| {
+                let items = &page.items[..page.items.len().min(ROW_LIMIT as usize)];
                 this.add_row(
                     "resume",
                     "Continue Watching",
-                    &page.items,
+                    items,
                     Art::Thumb,
                     Lines::Home,
                     false,
@@ -2758,14 +2816,8 @@ impl LibraryController {
             false,
             |client| client.next_up(&next_up_query()),
             |this, page| {
-                this.add_row(
-                    "next-up",
-                    "Next Up",
-                    &page.items,
-                    Art::Thumb,
-                    Lines::Home,
-                    false,
-                )
+                let items = &page.items[..page.items.len().min(ROW_LIMIT as usize)];
+                this.add_row("next-up", "Next Up", items, Art::Thumb, Lines::Home, false)
             },
         );
         self.load(
@@ -2781,6 +2833,7 @@ impl LibraryController {
         let views: Vec<BaseItemDto> = views
             .into_iter()
             .filter(|view| Collection::of(view.collection_type).is_some())
+            .take(MAX_VIEWS)
             .collect();
         *self.views.borrow_mut() = views.clone();
         self.set_nav();
@@ -2802,6 +2855,7 @@ impl LibraryController {
             self.rank.borrow_mut().insert(row.clone(), 2 + index);
             let title = format!("Latest in {}", view.name);
             let parent = view.id.clone();
+            let view_id = view.id.clone();
             pending += 1;
             // Answered either way, so that My Media comes when the last of
             // them has.
@@ -2811,7 +2865,20 @@ impl LibraryController {
                 move |this, answer| {
                     match answer {
                         Ok(items) => {
-                            this.add_row(&row, &title, &items, Art::Poster, Lines::Home, false)
+                            let is_excluded = this.me.borrow().as_ref().is_some_and(|me| {
+                                me.configuration.latest_items_excludes.contains(&view_id)
+                            });
+                            if !is_excluded {
+                                let bounded = &items[..items.len().min(ROW_LIMIT as usize)];
+                                this.add_row(
+                                    &row,
+                                    &title,
+                                    bounded,
+                                    Art::Poster,
+                                    Lines::Home,
+                                    false,
+                                );
+                            }
                         }
                         Err(error) => {
                             if let Some(account) = this.account() {
@@ -3099,10 +3166,11 @@ impl LibraryController {
         );
     }
 
-    fn grid_arrived(&self, start: usize, limit: u32, result: QueryResult<BaseItemDto>) {
+    fn grid_arrived(&self, start: usize, limit: u32, mut result: QueryResult<BaseItemDto>) {
         if self.grid.borrow().cards.len() != start {
             return;
         }
+        result.items.truncate(limit as usize);
         let count = result.items.len();
         // A short page is the last, whatever the count said.
         let total = if count < limit as usize {
@@ -3739,6 +3807,7 @@ impl LibraryController {
     }
 
     fn set_tracks(&self, items: &[BaseItemDto], style: Tracks) {
+        let items = &items[..items.len().min(PAGE_LIMIT as usize)];
         let discs = items
             .iter()
             .filter_map(|item| item.parent_index_number)
@@ -3853,7 +3922,10 @@ impl LibraryController {
             self.load(
                 false,
                 move |client| client.search(&term, &[kind], SEARCH_LIMIT),
-                move |this, page| this.add_row(id, title, &page.items, art, Lines::Own, false),
+                move |this, page| {
+                    let items = &page.items[..page.items.len().min(SEARCH_LIMIT as usize)];
+                    this.add_row(id, title, items, art, Lines::Own, false)
+                },
             );
         }
         self.rank
@@ -3863,14 +3935,8 @@ impl LibraryController {
             false,
             move |client| client.search_artists(&term, SEARCH_LIMIT),
             |this, page| {
-                this.add_row(
-                    "artists",
-                    "Artists",
-                    &page.items,
-                    Art::Poster,
-                    Lines::Own,
-                    false,
-                )
+                let items = &page.items[..page.items.len().min(SEARCH_LIMIT as usize)];
+                this.add_row("artists", "Artists", items, Art::Poster, Lines::Own, false)
             },
         );
     }
@@ -3880,6 +3946,7 @@ impl LibraryController {
     fn set_played(&self, id: &str, played: bool) {
         self.mark(
             id,
+            MarkKind::Played,
             move |client, id| client.set_played(id, played),
             move |marks| {
                 marks.played = played;
@@ -3901,6 +3968,7 @@ impl LibraryController {
     fn set_favorite(&self, id: &str, favorite: bool) {
         self.mark(
             id,
+            MarkKind::Favorite,
             move |client, id| client.set_favorite(id, favorite),
             move |marks| marks.favorite = favorite,
             move |name| {
@@ -3915,10 +3983,12 @@ impl LibraryController {
 
     /// Changes a mark at once, then as the server answers; puts it back
     /// when the server refuses, saying what failed (`failed` words it for
-    /// the item's name).
+    /// the item's name). Per-(item, kind) sequencing ensures concurrent
+    /// Played and Favourite toggles never clobber each other.
     fn mark(
         &self,
         id: &str,
+        kind: MarkKind,
         request: impl FnOnce(&Client, &str) -> Result<UserItemDataDto, Error> + Send + 'static,
         change: impl FnOnce(&mut Marks),
         failed: impl FnOnce(&str) -> String + 'static,
@@ -3935,14 +4005,21 @@ impl LibraryController {
                 id: id.to_owned(),
                 ..Default::default()
             });
+        let seq = {
+            let mut seqs = self.mark_seq.borrow_mut();
+            let entry = seqs.entry((id.to_owned(), kind)).or_insert(0);
+            *entry += 1;
+            *entry
+        };
         let before = Marks::of(&item);
         let mut after = before;
         change(&mut after);
-        self.apply_marks(id, after, None);
+        self.apply_marks(id, kind, after, None);
         let weak = self.this.clone();
         let client = account.client;
         let asked = client.clone();
         let server_id = account.server.id;
+        let user_id = account.server.user_id;
         let server_name = account.server.name;
         let item_id = id.to_owned();
         background(
@@ -3952,15 +4029,33 @@ impl LibraryController {
                 let Some(this) = weak.upgrade() else {
                     return;
                 };
-                match answer {
-                    Ok(data) => {
-                        this.apply_marks(&item.id, Marks::from_data(&item, &data), Some(&data))
+                if !this.is_active_account(&server_id, &user_id) {
+                    if matches!(answer, Err(Error::Unauthorized)) {
+                        this.session.unauthorized(&server_id, &asked);
                     }
+                    return;
+                }
+                let latest = this
+                    .mark_seq
+                    .borrow()
+                    .get(&(item.id.clone(), kind))
+                    .copied()
+                    == Some(seq);
+                match answer {
+                    Ok(data) if latest => this.apply_marks(
+                        &item.id,
+                        kind,
+                        Marks::from_data(&item, &data),
+                        Some(&data),
+                    ),
+                    Ok(_) => {}
                     Err(error) => {
-                        this.apply_marks(&item.id, before, None);
+                        if latest {
+                            this.apply_marks(&item.id, kind, before, None);
+                        }
                         if error == Error::Unauthorized {
                             this.session.unauthorized(&server_id, &asked);
-                        } else {
+                        } else if latest {
                             let name = if item.name.is_empty() {
                                 "It"
                             } else {
@@ -3974,21 +4069,43 @@ impl LibraryController {
         );
     }
 
-    /// Shows an item's marks wherever it is on the page.
-    fn apply_marks(&self, id: &str, marks: Marks, data: Option<&UserItemDataDto>) {
+    /// Shows an item's toggled mark wherever it is on the page, updating only
+    /// the field named by `kind` so concurrent Played and Favourite toggles
+    /// stay independent.
+    fn apply_marks(&self, id: &str, kind: MarkKind, marks: Marks, data: Option<&UserItemDataDto>) {
         if let Some(item) = self.items.borrow_mut().get_mut(id) {
-            let mut user_data = data
-                .cloned()
-                .unwrap_or_else(|| item.user_data.clone().unwrap_or_default());
-            user_data.played = marks.played;
-            user_data.is_favorite = marks.favorite;
+            let mut user_data = item.user_data.clone().unwrap_or_default();
+            match kind {
+                MarkKind::Played => {
+                    if let Some(data) = data {
+                        user_data.played = data.played;
+                        user_data.playback_position_ticks = data.playback_position_ticks;
+                        user_data.played_percentage = data.played_percentage;
+                        user_data.unplayed_item_count = data.unplayed_item_count;
+                    } else {
+                        user_data.played = marks.played;
+                        if marks.played {
+                            user_data.playback_position_ticks = 0;
+                            user_data.played_percentage = None;
+                            user_data.unplayed_item_count = Some(0);
+                        }
+                    }
+                }
+                MarkKind::Favorite => {
+                    user_data.is_favorite = data.map_or(marks.favorite, |d| d.is_favorite);
+                }
+            }
             item.user_data = Some(user_data);
         }
-        let card = |card: &mut LibraryCard| {
-            card.played = marks.played;
-            card.favorite = marks.favorite;
-            card.progress = marks.progress;
-            card.unplayed = marks.unplayed;
+        let card = |card: &mut LibraryCard| match kind {
+            MarkKind::Played => {
+                card.played = marks.played;
+                card.progress = marks.progress;
+                card.unplayed = marks.unplayed;
+            }
+            MarkKind::Favorite => {
+                card.favorite = marks.favorite;
+            }
         };
         for model in [&self.rows, &self.detail_rows] {
             for row in model.iter() {
@@ -4006,20 +4123,32 @@ impl LibraryController {
             if let Some(mut track) = self.tracks.row_data(index)
                 && track.id == id
             {
-                track.played = marks.played;
-                track.favorite = marks.favorite;
-                track.progress = marks.progress;
+                match kind {
+                    MarkKind::Played => {
+                        track.played = marks.played;
+                        track.progress = marks.progress;
+                    }
+                    MarkKind::Favorite => {
+                        track.favorite = marks.favorite;
+                    }
+                }
                 self.tracks.set_row_data(index, track);
             }
         }
         let library = self.library();
         let mut detail = library.get_detail();
         if detail.id == id {
-            detail.played = marks.played;
-            detail.favorite = marks.favorite;
-            detail.progress = marks.progress;
-            if marks.played {
-                detail.resume = SharedString::new();
+            match kind {
+                MarkKind::Played => {
+                    detail.played = marks.played;
+                    detail.progress = marks.progress;
+                    if marks.played {
+                        detail.resume = SharedString::new();
+                    }
+                }
+                MarkKind::Favorite => {
+                    detail.favorite = marks.favorite;
+                }
             }
             library.set_detail(detail);
         }
@@ -4082,6 +4211,7 @@ impl LibraryController {
         let client = account.client;
         let asked = client.clone();
         let server_id = account.server.id;
+        let user_id = account.server.user_id;
         let server_name = account.server.name;
         let id = id.to_owned();
         let weak = self.this.clone();
@@ -4115,6 +4245,12 @@ impl LibraryController {
                 let Some(this) = weak.upgrade() else {
                     return;
                 };
+                if !this.is_active_account(&server_id, &user_id) {
+                    if matches!(result, Err(Error::Unauthorized)) {
+                        this.session.unauthorized(&server_id, &asked);
+                    }
+                    return;
+                }
                 let now = this.player.upgrade().map(|player| player.opened());
                 if this.play_request.get() != request || now != opened {
                     log::debug!("dropped a Jellyfin play request made before another");
@@ -4250,6 +4386,7 @@ impl LibraryController {
         let client = account.client;
         let asked = client.clone();
         let server_id = account.server.id;
+        let user_id = account.server.user_id;
         let server_name = account.server.name;
         let id = id.to_owned();
         let weak = self.this.clone();
@@ -4271,6 +4408,12 @@ impl LibraryController {
                 let Some(this) = weak.upgrade() else {
                     return;
                 };
+                if !this.is_active_account(&server_id, &user_id) {
+                    if matches!(result, Err(Error::Unauthorized)) {
+                        this.session.unauthorized(&server_id, &asked);
+                    }
+                    return;
+                }
                 match result {
                     Ok((item, items)) => this.start_downloads(&server_id, &policy, &item, items),
                     Err(Error::Unauthorized) => this.session.unauthorized(&server_id, &asked),
