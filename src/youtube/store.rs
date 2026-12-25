@@ -1058,14 +1058,14 @@ mod tests {
         }
         #[cfg(windows)]
         {
-            let mut perms = std::fs::metadata(folder.file()).unwrap().permissions();
-            perms.set_readonly(true);
-            std::fs::set_permissions(folder.file(), perms.clone()).unwrap();
+            let orig_perms = std::fs::metadata(folder.file()).unwrap().permissions();
+            let mut readonly = orig_perms.clone();
+            readonly.set_readonly(true);
+            std::fs::set_permissions(folder.file(), readonly).unwrap();
             store.add_channels(vec![channel(B, "Two")]);
             assert!(store.save().is_err());
             assert_eq!(std::fs::read(folder.file()).unwrap(), before);
-            perms.set_readonly(false);
-            std::fs::set_permissions(folder.file(), perms).unwrap();
+            std::fs::set_permissions(folder.file(), orig_perms).unwrap();
         }
     }
 
