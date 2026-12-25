@@ -3,7 +3,7 @@
 
 import { LineEdit, ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Segmented, TextButton, SectionTitle, ToastView } from "widgets.slint";
+import { Segmented, TextButton, SectionTitle, ProgressBar, ToastView } from "widgets.slint";
 
 // A day or folder heading (`header`), or one file.
 export struct HistoryRow {
@@ -18,31 +18,21 @@ export struct HistoryRow {
     missing: bool,
 }
 
-component Progress inherits Rectangle {
-    in property <float> value;
-    height: 3px;
-    border-radius: 1.5px;
-    background: Theme.track;
-
-    Rectangle {
-        x: 0;
-        width: parent.width * clamp(root.value, 0, 1);
-        border-radius: parent.border-radius;
-        background: Theme.playing;
-    }
-}
-
 component Entry inherits Rectangle {
     in property <HistoryRow> entry;
     in property <bool> selected;
     callback clicked;
     callback double-clicked;
     callback right-clicked(length, length);
-    height: 48px;
-    border-radius: Theme.control-radius;
+    height: 52px;
+    border-radius: Theme.panel-radius;
     background: root.selected ? Theme.selection : touch.has-hover ? Theme.hover : transparent;
+    border-width: root.selected ? 1px : 0px;
+    border-color: Theme.accent-border;
+    animate background, border-color { duration: 100ms; }
 
     touch := TouchArea {
+        mouse-cursor: pointer;
         pointer-event(event) => {
             if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
                 root.right-clicked(self.mouse-x, self.mouse-y);
@@ -61,12 +51,25 @@ component Entry inherits Rectangle {
         padding-right: 10px;
         spacing: 12px;
 
-        Image {
+        Rectangle {
             y: (parent.height - self.height) / 2;
-            width: 16px;
-            height: 16px;
-            source: root.entry.url ? @image-url("icons/link.svg") : @image-url("icons/file-play.svg");
-            colorize: root.entry.missing ? Theme.disabled-text : Theme.secondary-text;
+            width: 30px;
+            height: 30px;
+            border-radius: 7px;
+            border-width: 1px;
+            border-color: #ffffff10;
+            background: root.entry.missing ? Theme.card-background
+                : root.entry.url ? #7dc4e422
+                : Theme.accent-soft;
+
+            Image {
+                width: 15px;
+                height: 15px;
+                source: root.entry.url ? @image-url("icons/link.svg") : @image-url("icons/file-play.svg");
+                colorize: root.entry.missing ? Theme.disabled-text
+                    : root.entry.url ? #7dc4e4
+                    : Theme.playing;
+            }
         }
 
         VerticalLayout {
@@ -91,7 +94,7 @@ component Entry inherits Rectangle {
             width: 110px;
             alignment: center;
             spacing: 5px;
-            if root.entry.progress >= 0: Progress {
+            if root.entry.progress >= 0: ProgressBar {
                 value: root.entry.progress;
             }
             Text {
@@ -234,11 +237,23 @@ export component HistoryWindow inherits Window {
                 if root.rows.length > 0: ListView {
                     vertical-stretch: 1;
                     for entry[index] in root.rows: VerticalLayout {
-                        if entry.header: SectionTitle {
-                            height: 32px;
-                            text: entry.title;
-                            vertical-alignment: bottom;
-                            overflow: elide;
+                        if entry.header: VerticalLayout {
+                            height: 36px;
+                            padding-top: 10px;
+                            padding-left: 4px;
+                            padding-right: 4px;
+                            spacing: 5px;
+                            SectionTitle {
+                                text: entry.title;
+                                color: Theme.playing;
+                                letter-spacing: 0.2px;
+                                vertical-alignment: bottom;
+                                overflow: elide;
+                            }
+                            Rectangle {
+                                height: 1px;
+                                background: Theme.panel-divider;
+                            }
                         }
                         if !entry.header: Entry {
                             entry: entry;
@@ -262,12 +277,25 @@ export component HistoryWindow inherits Window {
                     }
                 }
 
-                if root.rows.length == 0: Text {
+                if root.rows.length == 0: VerticalLayout {
                     vertical-stretch: 1;
-                    text: root.empty-text;
-                    color: Theme.tertiary-text;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
+                    alignment: center;
+                    spacing: 10px;
+                    Image {
+                        source: @image-url("icons/history.svg");
+                        height: 32px;
+                        colorize: Theme.tertiary-text;
+                    }
+                    Text {
+                        text: root.empty-text;
+                        color: Theme.tertiary-text;
+                        horizontal-alignment: center;
+                    }
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: Theme.panel-divider;
                 }
 
                 HorizontalLayout {

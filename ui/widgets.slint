@@ -116,11 +116,14 @@ export component IconButton inherits Rectangle {
     height: 28px;
     border-radius: Theme.control-radius;
     background: root.hover-background && touch.has-hover && root.enabled ? (touch.pressed ? Theme.pressed : root.hover-color) : transparent;
+    animate background { duration: 100ms; }
     accessible-role: button;
     accessible-label: root.tooltip;
     accessible-enabled: root.enabled;
     accessible-action-default => {
-        root.clicked();
+        if root.enabled {
+            root.clicked();
+        }
     }
 
     Image {
@@ -133,6 +136,7 @@ export component IconButton inherits Rectangle {
 
     touch := TouchArea {
         enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
         clicked => {
             root.clicked();
         }
@@ -146,17 +150,20 @@ export component TextButton inherits Rectangle {
     in property <bool> enabled: true;
     callback clicked;
 
-    height: 28px;
+    height: 30px;
     min-width: layout.min-width;
-    border-radius: Theme.control-radius;
-    background: !root.enabled ? #ffffff0d : root.primary ? (touch.pressed ? Theme.accent-pressed : touch.has-hover ? Theme.accent-hover : Theme.accent) : (touch.pressed ? #ffffff2b : touch.has-hover ? #ffffff21 : #ffffff15);
+    border-radius: 7px;
+    background: !root.enabled ? #ffffff0d : root.primary ? (touch.pressed ? Theme.accent-pressed : touch.has-hover ? Theme.accent-hover : Theme.accent) : (touch.pressed ? #ffffff2b : touch.has-hover ? #ffffff20 : #ffffff13);
     border-width: root.primary ? 0px : 1px;
-    border-color: !root.enabled ? transparent : Theme.panel-divider;
+    border-color: !root.enabled ? transparent : touch.has-hover ? #ffffff26 : Theme.panel-divider;
+    animate background, border-color { duration: 100ms; }
     accessible-role: button;
     accessible-label: root.text;
     accessible-enabled: root.enabled;
     accessible-action-default => {
-        root.clicked();
+        if root.enabled {
+            root.clicked();
+        }
     }
 
     layout := HorizontalLayout {
@@ -182,6 +189,7 @@ export component TextButton inherits Rectangle {
 
     touch := TouchArea {
         enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
         clicked => {
             root.clicked();
         }
@@ -262,6 +270,7 @@ export component Slider inherits Rectangle {
 
     touch := TouchArea {
         enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
         pointer-event(event) => {
             if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
                 root.update(self.mouse-x);
@@ -423,20 +432,21 @@ export component Segmented inherits Rectangle {
     in property <bool> enabled: true;
     callback activated(int);
 
-    height: 26px;
-    border-radius: Theme.control-radius;
+    height: 30px;
+    border-radius: 8px;
     background: Theme.field;
     border-width: 1px;
-    border-color: Theme.field-border;
+    border-color: Theme.panel-divider;
 
     HorizontalLayout {
-        padding: 2px;
-        spacing: 2px;
+        padding: 3px;
+        spacing: 3px;
         for option[index] in root.options: Rectangle {
-            border-radius: Theme.control-radius - 2px;
+            border-radius: 5px;
             background: index == root.selected ? Theme.segment-active : touch.has-hover && root.enabled ? Theme.hover : transparent;
             border-width: index == root.selected ? 1px : 0px;
             border-color: Theme.segment-active-border;
+            animate background, border-color { duration: 110ms; }
             accessible-role: button;
             accessible-label: option;
             accessible-checked: index == root.selected;
@@ -452,6 +462,7 @@ export component Segmented inherits Rectangle {
 
             touch := TouchArea {
                 enabled: root.enabled;
+                mouse-cursor: root.enabled ? pointer : default;
                 clicked => {
                     root.activated(index);
                 }
@@ -468,16 +479,21 @@ export component Switch inherits Rectangle {
     width: 34px;
     height: 20px;
     border-radius: self.height / 2;
-    background: !root.enabled ? #ffffff14 : root.checked ? Theme.accent : #ffffff30;
-    animate background { duration: 120ms; }
+    background: !root.enabled ? #ffffff14 : root.checked ? Theme.accent : #ffffff2b;
+    border-width: 1px;
+    border-color: !root.enabled ? transparent : root.checked ? Theme.accent-border : #ffffff1c;
+    animate background, border-color { duration: 120ms; }
     accessible-role: switch;
     accessible-checked: root.checked;
     accessible-action-default => {
-        root.toggled(!root.checked);
+        if root.enabled {
+            root.toggled(!root.checked);
+        }
     }
 
     Rectangle {
         x: root.checked ? root.width - self.width - 2px : 2px;
+        y: (parent.height - self.height) / 2;
         width: 16px;
         height: 16px;
         border-radius: 8px;
@@ -495,9 +511,48 @@ export component Switch inherits Rectangle {
 
     TouchArea {
         enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
         clicked => {
             root.toggled(!root.checked);
         }
+    }
+}
+
+// Slim linear progress bar shared across downloads, history, and status rows.
+export component ProgressBar inherits Rectangle {
+    in property <float> value;
+    height: 3px;
+    border-radius: 1.5px;
+    background: Theme.track;
+    clip: true;
+
+    Rectangle {
+        x: 0;
+        width: parent.width * clamp(root.value, 0, 1);
+        height: parent.height;
+        border-radius: parent.border-radius;
+        background: Theme.playing;
+    }
+}
+
+// A compact obsidian keycap pill for keyboard shortcuts, key bindings, and hints.
+export component KeyCap inherits Rectangle {
+    in property <string> text;
+    in property <color> ink: Theme.playing;
+    width: label.preferred-width + 12px;
+    height: 21px;
+    border-radius: 5px;
+    background: Theme.card-background;
+    border-width: 1px;
+    border-color: Theme.card-border;
+
+    label := Text {
+        text: root.text;
+        color: root.ink;
+        font-size: Theme.font-small;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
     }
 }
 
@@ -593,17 +648,20 @@ export component ChoiceRow inherits Rectangle {
     in property <bool> selected;
     callback clicked;
 
-    height: root.detail != "" ? 40px : 28px;
+    height: root.detail != "" ? 42px : 30px;
     border-radius: Theme.control-radius;
     background: root.selected ? Theme.playing-soft : touch.has-hover ? Theme.hover : transparent;
+    border-width: root.selected ? 1px : 0px;
+    border-color: Theme.accent-border;
+    animate background, border-color { duration: 100ms; }
     accessible-role: list-item;
     accessible-label: root.title;
     accessible-checked: root.selected;
 
     HorizontalLayout {
-        padding-left: 6px;
-        padding-right: 8px;
-        spacing: 6px;
+        padding-left: 8px;
+        padding-right: 10px;
+        spacing: 8px;
         Rectangle {
             width: 16px;
             if root.selected: Image {
@@ -616,7 +674,7 @@ export component ChoiceRow inherits Rectangle {
             alignment: center;
             Text {
                 text: root.title;
-                color: Theme.text;
+                color: root.selected ? Theme.playing : Theme.text;
                 font-size: Theme.font-normal;
                 font-weight: root.selected ? 600 : 400;
                 overflow: elide;
@@ -631,6 +689,7 @@ export component ChoiceRow inherits Rectangle {
     }
 
     touch := TouchArea {
+        mouse-cursor: pointer;
         clicked => {
             root.clicked();
         }

@@ -348,6 +348,13 @@ fn number(values: &Values, name: &str) -> Option<f64> {
     node(values, name)?.as_f64()
 }
 
+fn path_row(label: &str, value: Option<String>) -> InspectorRow {
+    InspectorRow {
+        break_chars: true,
+        ..row(label, value)
+    }
+}
+
 fn general(values: &Values) -> Vec<InspectorRow> {
     let title = text(values, "media-title").filter(|title| {
         // mpv falls back on the file name; IINA shows no title then.
@@ -355,7 +362,7 @@ fn general(values: &Values) -> Vec<InspectorRow> {
     });
     vec![
         section("File"),
-        row("Path", text(values, "path")),
+        path_row("Path", text(values, "path")),
         row("Title", title),
         row("Duration", number(values, "duration").map(format_time)),
         row("Format", text(values, "file-format")),

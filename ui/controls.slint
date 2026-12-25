@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
 import { Playback, Prefs, Actions, Osd, Platform } from "globals.slint";
-import { IconButton, Slider, SeekBar, Format } from "widgets.slint";
+import { IconButton, Slider, SeekBar, Format, KeyCap } from "widgets.slint";
 
 component ToolbarButton inherits IconButton {
     in property <string> kind;
@@ -264,12 +264,14 @@ export component ControlBar inherits Rectangle {
         width: 64px;
         height: 18px;
         text: Playback.duration <= 0 ? "--:--" : Prefs.show-remaining-time ? "-" + Format.time(Playback.duration - Playback.position) : Format.time(Playback.duration);
-        color: Theme.secondary-text;
+        color: remaining-touch.has-hover && Playback.duration > 0 ? Theme.text : Theme.secondary-text;
+        animate color { duration: 100ms; }
         font-size: 13px;
         horizontal-alignment: center;
         vertical-alignment: center;
 
-        TouchArea {
+        remaining-touch := TouchArea {
+            mouse-cursor: Playback.duration > 0 ? pointer : default;
             clicked => {
                 Prefs.show-remaining-time = !Prefs.show-remaining-time;
                 Actions.patina("save-ui-prefs");
@@ -284,12 +286,12 @@ export component SeekPreview inherits Rectangle {
     in property <float> time;
     width: layout.preferred-width;
     height: layout.preferred-height;
-    border-radius: 6px;
+    border-radius: 8px;
     background: Theme.osd-background;
     border-width: 1px;
     border-color: Theme.osc-border;
-    drop-shadow-blur: 12px;
-    drop-shadow-color: #00000066;
+    drop-shadow-blur: 16px;
+    drop-shadow-color: #00000073;
 
     init => {
         Actions.preview(root.time);
@@ -299,14 +301,16 @@ export component SeekPreview inherits Rectangle {
     }
 
     layout := VerticalLayout {
-        padding: 3px;
-        padding-bottom: 4px;
-        spacing: 2px;
+        padding: 4px;
+        padding-bottom: 5px;
+        spacing: 3px;
 
         if Playback.preview-ready: Rectangle {
             width: Prefs.thumbnail-width;
             height: self.width * Playback.preview-image.height / max(1, Playback.preview-image.width);
-            border-radius: 4px;
+            border-radius: 5px;
+            border-width: 1px;
+            border-color: #ffffff14;
             clip: true;
             Image {
                 source: Playback.preview-image;
@@ -359,11 +363,12 @@ export component SkipButton inherits Rectangle {
     background: touch.pressed ? #2b3038f2 : touch.has-hover ? #22262df0 : Theme.osc-background;
     border-width: scope.has-focus ? 2px : 1px;
     border-color: scope.has-focus ? Theme.accent : Theme.osc-border;
-    drop-shadow-blur: 12px;
-    drop-shadow-color: #00000066;
+    drop-shadow-blur: 14px;
+    drop-shadow-color: #00000073;
     opacity: root.shown ? 1 : 0;
     visible: self.opacity > 0;
     animate opacity { duration: 200ms; }
+    animate background, border-color { duration: 110ms; }
     accessible-role: button;
     accessible-label: root.key != "" ? root.words + " (" + root.key + ")" : root.words;
     accessible-enabled: root.shown;
@@ -395,11 +400,11 @@ export component SkipButton inherits Rectangle {
             font-weight: 600;
             vertical-alignment: center;
         }
-        if root.key != "": Text {
+        if root.key != "": KeyCap {
+            y: (parent.height - self.height) / 2;
+            height: 20px;
             text: root.key;
-            color: Theme.secondary-text;
-            font-size: Theme.font-small;
-            vertical-alignment: center;
+            ink: Theme.secondary-text;
         }
         Image {
             source: @image-url("icons/skip-forward.svg");
@@ -587,12 +592,22 @@ export component TitleBar inherits Rectangle {
 export component OsdView inherits Rectangle {
     width: min(layout.preferred-width, 420px);
     height: layout.preferred-height;
-    border-radius: 8px;
+    border-radius: 10px;
     background: Theme.osd-background;
     border-width: 1px;
     border-color: Theme.osc-border;
+    drop-shadow-blur: 18px;
+    drop-shadow-color: #00000073;
     opacity: Osd.visible ? 1 : 0;
     animate opacity { duration: Osd.visible ? 80ms : 300ms; }
+
+    Rectangle {
+        x: 10px;
+        y: 1px;
+        width: max(0px, parent.width - 20px);
+        height: 1px;
+        background: Theme.osc-specular;
+    }
 
     layout := VerticalLayout {
         padding-left: 14px;

@@ -14,6 +14,30 @@ export struct InspectorRow {
     dim: bool,
     // A watched property, which can be removed.
     removable: bool,
+    // Allow breaking inside unbroken strings (paths, URLs) instead of word-wrap.
+    break-chars: bool,
+}
+
+// A section heading with a quiet hairline divider underneath.
+export component InspectorSection inherits VerticalLayout {
+    in property <string> label;
+    height: 30px;
+    padding-top: 8px;
+    padding-left: 6px;
+    padding-right: 6px;
+    spacing: 5px;
+
+    SectionTitle {
+        text: root.label;
+        color: Theme.playing;
+        letter-spacing: 0.2px;
+        vertical-alignment: bottom;
+        overflow: elide;
+    }
+    Rectangle {
+        height: 1px;
+        background: Theme.panel-divider;
+    }
 }
 
 // A label and its value, which the Media Info window shows too.
@@ -21,18 +45,22 @@ export component InspectorLine inherits Rectangle {
     in property <InspectorRow> entry;
     callback remove;
     min-height: layout.preferred-height;
+    border-radius: Theme.control-radius;
 
     layout := HorizontalLayout {
-        padding-top: 3px;
-        padding-bottom: 3px;
-        spacing: 12px;
+        padding-left: 6px;
+        padding-right: 6px;
+        padding-top: 4px;
+        padding-bottom: 4px;
+        spacing: 14px;
 
         Text {
-            width: 150px;
+            width: 132px;
             text: root.entry.label;
             color: Theme.secondary-text;
-            font-size: Theme.font-normal;
+            font-size: 13px;
             horizontal-alignment: right;
+            vertical-alignment: top;
             overflow: elide;
         }
         // Selectable, so values can be copied.
@@ -40,7 +68,7 @@ export component InspectorLine inherits Rectangle {
             horizontal-stretch: 1;
             text: root.entry.value;
             read-only: true;
-            wrap: char-wrap;
+            wrap: root.entry.break-chars ? char-wrap : word-wrap;
             color: root.entry.dim ? Theme.tertiary-text : Theme.text;
             selection-background-color: Theme.selection;
             font-size: Theme.font-normal;
@@ -94,7 +122,7 @@ export component InspectorWindow inherits Window {
 
         Text {
             text: root.subject;
-            color: Theme.tertiary-text;
+            color: Theme.secondary-text;
             font-size: Theme.font-small;
             horizontal-alignment: center;
             overflow: elide;
@@ -104,12 +132,10 @@ export component InspectorWindow inherits Window {
             vertical-stretch: 1;
             VerticalLayout {
                 padding-right: 10px;
+                spacing: 1px;
                 for entry[index] in root.rows: VerticalLayout {
-                    if entry.section: SectionTitle {
-                        height: 30px;
-                        text: entry.label;
-                        color: Theme.text;
-                        vertical-alignment: bottom;
+                    if entry.section: InspectorSection {
+                        label: entry.label;
                     }
                     if !entry.section: InspectorLine {
                         entry: entry;

@@ -12,6 +12,7 @@ component ResumeHero inherits Rectangle {
     background: touch.pressed ? #4db89c3b : touch.has-hover ? #4db89c30 : Theme.accent-soft;
     border-width: 1px;
     border-color: Theme.accent-border;
+    animate background { duration: 100ms; }
     accessible-role: button;
     accessible-label: "Resume Last Playback, " + root.detail;
     accessible-action-default => {
@@ -89,6 +90,7 @@ component ResumeHero inherits Rectangle {
     }
 
     touch := TouchArea {
+        mouse-cursor: pointer;
         clicked => {
             root.clicked();
         }
@@ -103,6 +105,7 @@ component WelcomeAction inherits Rectangle {
     height: 48px;
     border-radius: Theme.panel-radius;
     background: touch.pressed ? Theme.pressed : touch.has-hover ? Theme.hover : transparent;
+    animate background { duration: 100ms; }
     accessible-role: button;
     accessible-label: root.title;
     accessible-action-default => {
@@ -137,6 +140,7 @@ component WelcomeAction inherits Rectangle {
     }
 
     touch := TouchArea {
+        mouse-cursor: pointer;
         clicked => {
             root.clicked();
         }
@@ -318,6 +322,7 @@ export component WelcomeView inherits Rectangle {
                         height: 48px;
                         border-radius: Theme.panel-radius;
                         background: touch.has-hover ? Theme.hover : transparent;
+                        animate background { duration: 100ms; }
                         HorizontalLayout {
                             padding-left: 8px;
                             padding-right: 8px;
@@ -366,6 +371,7 @@ export component WelcomeView inherits Rectangle {
                             }
                         }
                         touch := TouchArea {
+                            mouse-cursor: pointer;
                             clicked => {
                                 Actions.open-recent(item.path);
                             }

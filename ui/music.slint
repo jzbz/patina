@@ -123,6 +123,14 @@ export component MusicPanel inherits Rectangle {
     height: 72px;
     background: Theme.panel-background;
 
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: 1px;
+        background: Theme.panel-divider;
+    }
+
     // Shows the volume for a moment; it stays while the pointer is over it.
     changed volume-shows => {
         root.volume-open = true;

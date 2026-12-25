@@ -50,7 +50,17 @@ component PlaylistRow inherits Rectangle {
     height: 44px;
     border-radius: Theme.control-radius;
     background: root.item.selected ? Theme.selection : root.item.current ? Theme.playing-soft : touch.has-hover && !root.dragging ? Theme.hover : transparent;
+    animate background { duration: 100ms; }
     opacity: root.dragged ? 0.45 : 1;
+
+    if root.item.current: Rectangle {
+        x: 1px;
+        y: (parent.height - self.height) / 2;
+        width: 2.5px;
+        height: 20px;
+        border-radius: 1.25px;
+        background: Theme.playing;
+    }
 
     touch := TouchArea {
         mouse-cursor: root.dragging ? MouseCursor.grabbing : MouseCursor.default;

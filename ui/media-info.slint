@@ -4,18 +4,15 @@
 
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Segmented, SectionTitle, ToastView } from "widgets.slint";
-import { InspectorRow, InspectorLine } from "inspector.slint";
+import { Segmented, ToastView } from "widgets.slint";
+import { InspectorRow, InspectorLine, InspectorSection } from "inspector.slint";
 
 component Rows inherits VerticalLayout {
     in property <[InspectorRow]> rows;
+    spacing: 1px;
     for entry in root.rows: VerticalLayout {
-        if entry.section: SectionTitle {
-            height: 30px;
-            text: entry.label;
-            color: Theme.text;
-            vertical-alignment: bottom;
-            overflow: elide;
+        if entry.section: InspectorSection {
+            label: entry.label;
         }
         if !entry.section: InspectorLine {
             entry: entry;
@@ -88,30 +85,64 @@ export component MediaInfoWindow inherits Window {
 
             Text {
                 text: root.subject;
-                color: Theme.tertiary-text;
+                color: Theme.secondary-text;
                 font-size: Theme.font-small;
                 horizontal-alignment: center;
                 overflow: elide;
             }
 
-            if root.general.length == 0: Text {
+            if root.general.length == 0: VerticalLayout {
                 vertical-stretch: 1;
-                text: "Nothing is playing.";
-                color: Theme.tertiary-text;
-                horizontal-alignment: center;
-                vertical-alignment: center;
+                alignment: center;
+                spacing: 8px;
+                Image {
+                    source: @image-url("icons/info.svg");
+                    height: 30px;
+                    colorize: Theme.tertiary-text;
+                }
+                Text {
+                    text: "Nothing is playing.";
+                    color: Theme.tertiary-text;
+                    horizontal-alignment: center;
+                }
             }
 
             if root.general.length > 0: ScrollView {
                 vertical-stretch: 1;
                 VerticalLayout {
                     padding-right: 10px;
-                    if root.tab == 0 && root.has-cover: Image {
-                        height: 200px;
-                        source: root.cover;
-                        image-fit: contain;
-                        accessible-role: image;
-                        accessible-label: "Cover art";
+                    spacing: 2px;
+                    if root.tab == 0 && root.has-cover: HorizontalLayout {
+                        alignment: center;
+                        padding-top: 6px;
+                        padding-bottom: 10px;
+                        Rectangle {
+                            width: 212px;
+                            height: 212px;
+                            border-radius: 10px;
+                            background: Theme.card-background;
+                            border-width: 1px;
+                            border-color: Theme.card-border;
+                            drop-shadow-blur: 18px;
+                            drop-shadow-color: #00000066;
+
+                            Rectangle {
+                                x: 6px;
+                                y: 6px;
+                                width: parent.width - 12px;
+                                height: parent.height - 12px;
+                                border-radius: 6px;
+                                clip: true;
+                                Image {
+                                    width: parent.width;
+                                    height: parent.height;
+                                    source: root.cover;
+                                    image-fit: contain;
+                                    accessible-role: image;
+                                    accessible-label: "Cover art";
+                                }
+                            }
+                        }
                     }
                     if root.tab == 0: Rows {
                         rows: root.general;

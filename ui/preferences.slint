@@ -1,6 +1,6 @@
 import { LineEdit, ComboBox, TextEdit, ListView, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Switch, TextButton, IconButton, SectionTitle, ToastView } from "widgets.slint";
+import { Switch, TextButton, IconButton, SectionTitle, KeyCap, ToastView } from "widgets.slint";
 
 // One row of a preferences page. `kind` is "heading", "switch", "number",
 // "choice", "text", "path", "lines" or "button".
@@ -28,11 +28,12 @@ component SidebarItem inherits Rectangle {
     in property <string> text;
     in property <bool> selected;
     callback clicked;
-    height: 30px;
+    height: 32px;
     border-radius: Theme.control-radius;
     background: root.selected ? Theme.selection : touch.has-hover ? Theme.hover : transparent;
     border-width: root.selected ? 1px : 0px;
     border-color: Theme.accent-border;
+    animate background, border-color { duration: 100ms; }
     accessible-role: tab;
     accessible-label: root.text;
     accessible-action-default => {
@@ -42,13 +43,14 @@ component SidebarItem inherits Rectangle {
     Text {
         x: 12px;
         text: root.text;
-        color: root.selected ? Theme.playing : Theme.text;
+        color: root.selected ? Theme.playing : touch.has-hover ? Theme.text : Theme.secondary-text;
         font-size: Theme.font-normal;
         font-weight: root.selected ? 600 : 400;
         vertical-alignment: center;
     }
 
     touch := TouchArea {
+        mouse-cursor: pointer;
         clicked => {
             root.clicked();
         }
@@ -348,9 +350,10 @@ component KeyBindingsPage inherits VerticalLayout {
     ListView {
         vertical-stretch: 1;
         for binding[index] in root.bindings: Rectangle {
-            height: 30px;
+            height: 34px;
             border-radius: Theme.control-radius;
             background: touch.has-hover ? Theme.hover : transparent;
+            animate background { duration: 100ms; }
 
             touch := TouchArea {
                 double-clicked => {
@@ -362,13 +365,14 @@ component KeyBindingsPage inherits VerticalLayout {
                 padding-left: 8px;
                 padding-right: 4px;
                 spacing: 12px;
-                Text {
-                    width: 170px;
-                    text: binding.keys;
-                    color: Theme.playing;
-                    font-size: Theme.font-normal;
-                    vertical-alignment: center;
-                    overflow: elide;
+                Rectangle {
+                    width: 174px;
+                    clip: true;
+                    KeyCap {
+                        x: 0;
+                        y: (parent.height - self.height) / 2;
+                        text: binding.keys;
+                    }
                 }
                 Text {
                     horizontal-stretch: 1;
@@ -379,7 +383,7 @@ component KeyBindingsPage inherits VerticalLayout {
                     overflow: elide;
                 }
                 IconButton {
-                    y: 3px;
+                    y: 5px;
                     width: 24px;
                     height: 24px;
                     icon: @image-url("icons/pencil.svg");
@@ -391,7 +395,7 @@ component KeyBindingsPage inherits VerticalLayout {
                     }
                 }
                 IconButton {
-                    y: 3px;
+                    y: 5px;
                     width: 24px;
                     height: 24px;
                     icon: @image-url("icons/x.svg");
@@ -436,6 +440,14 @@ component BindingEditor inherits Rectangle {
         border-color: Theme.osc-border;
         drop-shadow-blur: 30px;
         drop-shadow-color: #00000080;
+
+        Rectangle {
+            x: 12px;
+            y: 1px;
+            width: max(0px, parent.width - 24px);
+            height: 1px;
+            background: Theme.osc-specular;
+        }
 
         layout := VerticalLayout {
             padding: 18px;

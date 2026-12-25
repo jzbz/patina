@@ -1,7 +1,7 @@
 import { LineEdit, ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Platform, Actions, OnlineSubs } from "globals.slint";
-import { TextButton } from "widgets.slint";
+import { TextButton, KeyCap } from "widgets.slint";
 
 export struct ShortcutItem {
     keys: string,
@@ -46,6 +46,15 @@ component Modal inherits Rectangle {
         border-color: Theme.osc-border;
         drop-shadow-blur: 30px;
         drop-shadow-color: #00000080;
+
+        // Subtle top glass edge highlight matching the floating OSC.
+        Rectangle {
+            x: 12px;
+            y: 1px;
+            width: max(0px, parent.width - 24px);
+            height: 1px;
+            background: Theme.osc-specular;
+        }
 
         TouchArea { }
 
@@ -225,9 +234,19 @@ export component AboutDialog inherits Modal {
         VerticalLayout {
             spacing: 8px;
             alignment: center;
-            Image {
-                source: @image-url("icons/patina.svg");
-                height: 78px;
+            Rectangle {
+                height: 86px;
+                Rectangle {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    width: 140px;
+                    height: 140px;
+                    background: @radial-gradient(circle, #4db89c28 0%, #4db89c00 70%);
+                }
+                Image {
+                    source: @image-url("icons/patina.svg");
+                    height: 78px;
+                }
             }
             Text {
                 text: "Patina";
@@ -353,11 +372,15 @@ export component OnlineSubtitlesDialog inherits Modal {
             if OnlineSubs.results.length > 0: ListView {
                 height: 300px;
                 for item[index] in OnlineSubs.results: Rectangle {
-                    height: 46px;
+                    height: 48px;
                     border-radius: Theme.control-radius;
                     background: index == OnlineSubs.selected ? Theme.selection : touch.has-hover ? Theme.hover : transparent;
+                    border-width: index == OnlineSubs.selected ? 1px : 0px;
+                    border-color: Theme.accent-border;
+                    animate background, border-color { duration: 100ms; }
 
                     touch := TouchArea {
+                        mouse-cursor: pointer;
                         clicked => {
                             OnlineSubs.selected = index;
                         }
@@ -390,11 +413,22 @@ export component OnlineSubtitlesDialog inherits Modal {
                                 overflow: elide;
                             }
                         }
-                        if item.exact: Text {
-                            text: "Made for this file";
-                            color: Theme.playing;
-                            font-size: Theme.font-small;
-                            vertical-alignment: center;
+                        if item.exact: Rectangle {
+                            y: (parent.height - self.height) / 2;
+                            width: badge-text.preferred-width + 12px;
+                            height: 22px;
+                            border-radius: 5px;
+                            background: Theme.accent-soft;
+                            border-width: 1px;
+                            border-color: Theme.accent-border;
+                            badge-text := Text {
+                                text: "Exact match";
+                                color: Theme.playing;
+                                font-size: 11px;
+                                font-weight: 600;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
                         }
                     }
                 }
@@ -452,23 +486,34 @@ export component ShortcutsDialog inherits Modal {
             }
             ListView {
                 height: 380px;
-                for item in root.shortcuts: HorizontalLayout {
-                    height: 24px;
-                    spacing: 12px;
-                    Text {
-                        width: 150px;
-                        text: item.keys;
-                        color: Theme.playing;
-                        font-size: Theme.font-normal;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-                    Text {
-                        text: item.action;
-                        color: Theme.text;
-                        font-size: Theme.font-normal;
-                        vertical-alignment: center;
-                        overflow: elide;
+                for item in root.shortcuts: Rectangle {
+                    height: 32px;
+                    border-radius: Theme.control-radius;
+                    background: row-touch.has-hover ? Theme.hover : transparent;
+                    animate background { duration: 100ms; }
+                    row-touch := TouchArea { }
+
+                    HorizontalLayout {
+                        padding-left: 6px;
+                        padding-right: 6px;
+                        spacing: 12px;
+                        Rectangle {
+                            width: 158px;
+                            clip: true;
+                            KeyCap {
+                                x: 0;
+                                y: (parent.height - self.height) / 2;
+                                text: item.keys;
+                            }
+                        }
+                        Text {
+                            horizontal-stretch: 1;
+                            text: item.action;
+                            color: Theme.text;
+                            font-size: Theme.font-normal;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
                     }
                 }
             }

@@ -4,7 +4,7 @@
 
 import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { TextButton } from "widgets.slint";
+import { TextButton, ProgressBar } from "widgets.slint";
 
 export struct DownloadRow {
     title: string,
@@ -17,29 +17,16 @@ export struct DownloadRow {
     state: string,
 }
 
-component Progress inherits Rectangle {
-    in property <float> value;
-    height: 3px;
-    border-radius: 1.5px;
-    background: Theme.track;
-
-    Rectangle {
-        x: 0;
-        width: parent.width * clamp(root.value, 0, 1);
-        border-radius: parent.border-radius;
-        background: Theme.playing;
-    }
-}
-
 component Entry inherits Rectangle {
     in property <DownloadRow> entry;
     callback cancel;
     callback reveal;
     callback retry;
     callback remove;
-    min-height: 58px;
-    border-radius: Theme.control-radius;
+    min-height: 60px;
+    border-radius: Theme.panel-radius;
     background: touch.has-hover ? Theme.hover : transparent;
+    animate background { duration: 100ms; }
 
     touch := TouchArea { }
 
@@ -47,14 +34,27 @@ component Entry inherits Rectangle {
         padding: 10px;
         spacing: 12px;
 
-        Image {
+        Rectangle {
             y: (parent.height - self.height) / 2;
-            width: 16px;
-            height: 16px;
-            source: root.entry.state == "failed" ? @image-url("icons/circle-alert.svg")
-                : root.entry.state == "done" ? @image-url("icons/file-play.svg")
-                : @image-url("icons/file-down.svg");
-            colorize: root.entry.state == "failed" ? Theme.danger : Theme.secondary-text;
+            width: 32px;
+            height: 32px;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: #ffffff10;
+            background: root.entry.state == "failed" ? #ff6b6b22
+                : root.entry.state == "done" || root.entry.state == "running" ? Theme.accent-soft
+                : Theme.card-background;
+
+            Image {
+                width: 16px;
+                height: 16px;
+                source: root.entry.state == "failed" ? @image-url("icons/circle-alert.svg")
+                    : root.entry.state == "done" ? @image-url("icons/file-play.svg")
+                    : @image-url("icons/file-down.svg");
+                colorize: root.entry.state == "failed" ? Theme.danger
+                    : root.entry.state == "done" || root.entry.state == "running" ? Theme.playing
+                    : Theme.secondary-text;
+            }
         }
 
         VerticalLayout {
@@ -65,9 +65,10 @@ component Entry inherits Rectangle {
                 text: root.entry.title;
                 color: Theme.text;
                 font-size: Theme.font-normal;
+                font-weight: 600;
                 overflow: elide;
             }
-            if root.entry.state == "running": Progress {
+            if root.entry.state == "running": ProgressBar {
                 value: root.entry.progress;
             }
             Text {
@@ -145,77 +146,109 @@ export component DownloadsWindow inherits Window {
     callback retry-failed();
 
     VerticalLayout {
-        padding: 14px;
-        spacing: 10px;
+        spacing: 0px;
 
-        Text {
-            text: root.program;
-            color: Theme.tertiary-text;
-            font-size: Theme.font-small;
-            overflow: elide;
-        }
-
-        if root.rows.length > 0: ListView {
+        VerticalLayout {
             vertical-stretch: 1;
-            for entry[index] in root.rows: Entry {
-                entry: entry;
-                cancel => {
-                    root.cancel(index);
+            padding: 14px;
+            spacing: 10px;
+
+            if root.program != "": VerticalLayout {
+                spacing: 8px;
+                Text {
+                    text: root.program;
+                    color: Theme.secondary-text;
+                    font-size: Theme.font-small;
+                    overflow: elide;
                 }
-                reveal => {
-                    root.reveal(index);
+                Rectangle {
+                    height: 1px;
+                    background: Theme.panel-divider;
                 }
-                retry => {
-                    root.retry(index);
+            }
+
+            if root.rows.length > 0: ListView {
+                vertical-stretch: 1;
+                for entry[index] in root.rows: Entry {
+                    entry: entry;
+                    cancel => {
+                        root.cancel(index);
+                    }
+                    reveal => {
+                        root.reveal(index);
+                    }
+                    retry => {
+                        root.retry(index);
+                    }
+                    remove => {
+                        root.remove(index);
+                    }
                 }
-                remove => {
-                    root.remove(index);
+            }
+
+            if root.rows.length == 0: VerticalLayout {
+                vertical-stretch: 1;
+                alignment: center;
+                spacing: 10px;
+                Image {
+                    source: @image-url("icons/file-down.svg");
+                    height: 32px;
+                    colorize: Theme.tertiary-text;
+                }
+                Text {
+                    text: "Videos you download appear here.\nFile › Download Video downloads the one playing,\nand Download on a Jellyfin item or a YouTube video its file.";
+                    color: Theme.tertiary-text;
+                    horizontal-alignment: center;
+                    line-height-factor: Theme.paragraph-line-height;
                 }
             }
         }
 
-        if root.rows.length == 0: Text {
-            vertical-stretch: 1;
-            text: "Videos you download appear here.\nFile › Download Video downloads the one playing,\nand Download on a Jellyfin item or a YouTube video its file.";
-            color: Theme.tertiary-text;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-            line-height-factor: Theme.paragraph-line-height;
+        Rectangle {
+            height: 1px;
+            background: Theme.panel-divider;
         }
 
-        footer := HorizontalLayout {
-            spacing: 8px;
-            Text {
-                horizontal-stretch: 1;
-                text: root.folder;
-                color: Theme.tertiary-text;
-                font-size: Theme.font-small;
-                vertical-alignment: center;
-                overflow: elide;
-            }
-            if root.can-cancel-all: TextButton {
-                text: "Cancel All";
-                clicked => {
-                    root.cancel-all();
+        Rectangle {
+            background: Theme.surface-sidebar;
+            footer := HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                padding-top: 10px;
+                padding-bottom: 10px;
+                spacing: 8px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.folder;
+                    color: Theme.tertiary-text;
+                    font-size: Theme.font-small;
+                    vertical-alignment: center;
+                    overflow: elide;
                 }
-            }
-            if root.can-retry-failed: TextButton {
-                text: "Retry Failed";
-                clicked => {
-                    root.retry-failed();
+                if root.can-cancel-all: TextButton {
+                    text: "Cancel All";
+                    clicked => {
+                        root.cancel-all();
+                    }
                 }
-            }
-            TextButton {
-                text: "Open Folder";
-                clicked => {
-                    root.open-folder();
+                if root.can-retry-failed: TextButton {
+                    text: "Retry Failed";
+                    clicked => {
+                        root.retry-failed();
+                    }
                 }
-            }
-            TextButton {
-                text: "Clear Finished";
-                enabled: root.has-finished;
-                clicked => {
-                    root.clear-finished();
+                TextButton {
+                    text: "Open Folder";
+                    clicked => {
+                        root.open-folder();
+                    }
+                }
+                TextButton {
+                    text: "Clear Finished";
+                    enabled: root.has-finished;
+                    clicked => {
+                        root.clear-finished();
+                    }
                 }
             }
         }

@@ -288,6 +288,13 @@ fn row(label: &str, value: Option<String>) -> InspectorRow {
     }
 }
 
+fn path_row(label: &str, value: Option<String>) -> InspectorRow {
+    InspectorRow {
+        break_chars: true,
+        ..row(label, value)
+    }
+}
+
 /// A string of a map node; None when missing or empty.
 fn text(node: &Node, key: &str) -> Option<String> {
     node.get(key)
@@ -365,20 +372,95 @@ fn general(values: &Values) -> Vec<InspectorRow> {
         rows.push(section("Other Tags"));
         rows.extend(others);
     }
-    rows.push(section("File"));
     let path = values
         .get("path")
         .and_then(Node::as_str)
         .unwrap_or_default();
-    rows.push(row(
-        "Name",
-        values
-            .get("filename")
-            .and_then(Node::as_str)
-            .map(str::to_owned),
-    ));
-    rows.push(row("Location", Some(location(path))));
+    if path == "-" {
+        rows.push(section("Source"));
+        rows.push(row("Location", Some(location(path))));
+    } else if crate::util::is_url(path) {
+        rows.push(section("Source"));
+        if let Some(name) = url_file_name(path) {
+            rows.push(path_row("Name", Some(name)));
+        } else if let Some(site) = url_site(path) {
+            rows.push(row("Site", Some(site)));
+        }
+        rows.push(path_row("Location", Some(location(path))));
+    } else {
+        rows.push(section("File"));
+        rows.push(path_row(
+            "Name",
+            values
+                .get("filename")
+                .and_then(Node::as_str)
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+                .or_else(|| (!path.is_empty()).then(|| file_name(path))),
+        ));
+        rows.push(path_row("Location", Some(location(path))));
+    }
     rows
+}
+
+/// The real file name at the end of a URL's path (e.g. `clip.mp4`), or None
+/// for page/query endpoints like `https://www.youtube.com/watch?v=...` whose
+/// mpv `filename` is just part of the URL.
+fn url_file_name(address: &str) -> Option<String> {
+    let parsed = url::Url::parse(address).ok()?;
+    if parsed.scheme().eq_ignore_ascii_case("jellyfin") {
+        return None;
+    }
+    let segment = parsed
+        .path_segments()?
+        .rfind(|segment| !segment.is_empty())?;
+    let (stem, ext) = segment.rsplit_once('.')?;
+    if stem.is_empty()
+        || ext.is_empty()
+        || ext.len() > 6
+        || !ext.bytes().all(|b| b.is_ascii_alphanumeric())
+    {
+        return None;
+    }
+    if matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "html" | "htm" | "php" | "asp" | "aspx" | "jsp" | "cgi"
+    ) {
+        return None;
+    }
+    Some(percent_decode_segment(segment))
+}
+
+fn percent_decode_segment(segment: &str) -> String {
+    let bytes = segment.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let Some(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]).ok()
+            && let Ok(val) = u8::from_str_radix(hex, 16)
+            && val >= 0x20
+            && val != 0x7f
+        {
+            out.push(val);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| segment.to_owned())
+}
+
+/// The site hosting a web stream, stripped of a leading `www.`.
+fn url_site(address: &str) -> Option<String> {
+    let parsed = url::Url::parse(address).ok()?;
+    if parsed.scheme().eq_ignore_ascii_case("jellyfin") {
+        return Some("Jellyfin".to_owned());
+    }
+    let host = parsed.host_str()?;
+    Some(host.strip_prefix("www.").unwrap_or(host).to_owned())
 }
 
 /// A tag's key as a label: "ENCODER" and "encoder" both as "Encoder".
@@ -767,14 +849,28 @@ mod tests {
         assert_eq!(value_of(&rows, "Location").as_deref(), Some(file));
 
         // A stream has no tags but its title, and is where it was opened.
+        // mpv's `filename` for a YouTube URL is `watch?v=...`, which must not
+        // appear as a file Name.
         let mut values = Values::new();
         let address = "https://www.youtube.com/watch?v=aqz-KE-bpKQ";
         values.insert("path".into(), string(address));
+        values.insert("filename".into(), string("watch?v=aqz-KE-bpKQ"));
         values.insert("media-title".into(), string("Big Buck Bunny"));
         let rows = general(&values);
         assert_eq!(value_of(&rows, "Title").as_deref(), Some("Big Buck Bunny"));
+        assert_eq!(value_of(&rows, "Name"), None);
+        assert_eq!(value_of(&rows, "Site").as_deref(), Some("youtube.com"));
         assert_eq!(value_of(&rows, "Location").as_deref(), Some(address));
         assert!(rows.iter().all(|row| row.label != "Other Tags"));
+
+        // A direct media URL keeps its decoded file name.
+        let mut direct = Values::new();
+        let direct_url = "https://example.com/videos/My%20Clip.mp4?token=1";
+        direct.insert("path".into(), string(direct_url));
+        direct.insert("filename".into(), string("My%20Clip.mp4?token=1"));
+        let rows = general(&direct);
+        assert_eq!(value_of(&rows, "Name").as_deref(), Some("My Clip.mp4"));
+        assert_eq!(value_of(&rows, "Location").as_deref(), Some(direct_url));
     }
 
     #[test]
