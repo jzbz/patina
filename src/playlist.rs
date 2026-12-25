@@ -209,8 +209,10 @@ pub fn pasted_sources(text: &str) -> Vec<String> {
             if let Some(path) = file_uri_path(line) {
                 Some(path)
             } else {
-                let source = crate::scheme::is_network_stream(line)
-                    || std::path::Path::new(line).is_absolute();
+                let clean = !line.bytes().any(|byte| byte < 0x20 || byte == 0x7f);
+                let source = clean
+                    && (crate::scheme::is_network_stream(line)
+                        || std::path::Path::new(line).is_absolute());
                 source.then(|| line.to_owned())
             }
         })
@@ -225,9 +227,24 @@ pub fn file_uri_path(uri: &str) -> Option<String> {
 /// [`file_uri_path`], with `windows` saying whether paths are Windows ones,
 /// so each platform's are tested everywhere.
 fn uri_path(uri: &str, windows: bool) -> Option<String> {
-    let rest = uri.strip_prefix("file://")?;
-    // file:///path, or file://localhost/path.
-    let path = rest.strip_prefix("localhost").unwrap_or(rest);
+    let rest = uri
+        .get(..7)
+        .filter(|prefix| prefix.eq_ignore_ascii_case("file://"))
+        .map(|_| &uri[7..])?;
+    // Only an empty authority (`file:///path`) or `localhost`
+    // (`file://localhost/path`), strictly followed by `/`. Foreign hosts,
+    // relative paths, and embedded mpv protocols (`file://av://...`) are
+    // rejected.
+    let path = if rest.starts_with('/') {
+        rest
+    } else if rest
+        .get(..10)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("localhost/"))
+    {
+        &rest[9..]
+    } else {
+        return None;
+    };
     let mut bytes = Vec::with_capacity(path.len());
     let mut iter = path.bytes();
     while let Some(byte) = iter.next() {
@@ -244,17 +261,22 @@ fn uri_path(uri: &str, windows: bool) -> Option<String> {
         } else {
             byte
         };
-        if decoded == 0 {
+        if decoded < 0x20 || decoded == 0x7f {
             return None;
         }
         bytes.push(decoded);
     }
     let path = String::from_utf8(bytes).ok()?;
-    // file:///C:/Videos on Windows: a slash, an ASCII drive letter and a
-    // colon. Looking at the bytes keeps the slice on a character boundary,
-    // whatever the URI decoded to.
+    // Reject UNC paths (`file:////host/share`, `file:///%2fhost/share`,
+    // `file:///%5c...`) and anything that no longer starts with `/`.
+    if !path.starts_with('/') || path.starts_with("//") || path.starts_with("/\\") {
+        return None;
+    }
+    // file:///C:/Videos on Windows: a slash, an ASCII drive letter, a colon,
+    // and a path separator. Looking at the bytes keeps the slice on a
+    // character boundary, whatever the URI decoded to.
     if windows
-        && let [b'/', drive, b':', ..] = path.as_bytes()
+        && let [b'/', drive, b':', b'/' | b'\\', ..] = path.as_bytes()
         && drive.is_ascii_alphabetic()
     {
         return Some(path[1..].replace('/', "\\"));
@@ -420,7 +442,7 @@ mod tests {
             Some("C:\\Videos\\a b.mkv")
         );
         assert_eq!(
-            uri_path("file://localhost/d:/x.mkv", true).as_deref(),
+            uri_path("FILE://LOCALHOST/d:/x.mkv", true).as_deref(),
             Some("d:\\x.mkv")
         );
         assert_eq!(
@@ -429,15 +451,41 @@ mod tests {
         );
         // A first character that takes more than one byte, before a colon.
         assert_eq!(
-            uri_path("file://\u{e9}:x", true).as_deref(),
-            Some("\u{e9}:x")
+            uri_path("file:///\u{e9}:x", true).as_deref(),
+            Some("/\u{e9}:x")
         );
         assert_eq!(
-            uri_path("file://%C3%A9:C:/x", true).as_deref(),
-            Some("\u{e9}:C:/x")
+            uri_path("file:///%C3%A9:C:/x", true).as_deref(),
+            Some("/\u{e9}:C:/x")
         );
-        // Two letters before the colon are no drive.
-        assert_eq!(uri_path("file://ab:x", true).as_deref(), Some("ab:x"));
+        // Two letters before the colon are no drive, and missing leading slash is rejected.
+        assert_eq!(uri_path("file:///ab:x", true).as_deref(), Some("/ab:x"));
+        assert_eq!(uri_path("file://\u{e9}:x", true), None);
+        assert_eq!(uri_path("file://ab:x", true), None);
+        assert_eq!(uri_path("file:////server/share/a.mkv", true), None);
+        assert_eq!(uri_path("file:///%2fserver/share/a.mkv", true), None);
+        assert_eq!(uri_path("file:///%5cserver/share/a.mkv", true), None);
+    }
+
+    #[test]
+    fn pasted_text_rejects_file_uri_protocol_and_control_injection() {
+        for bad in [
+            "file://av://lavfi:sine=d=1",
+            "file://edl://%2Fetc/passwd",
+            "file://localhostav://lavfi:sine=d=1",
+            "file://jellyfin://srv/item",
+            "file://fd://0",
+            "file://-",
+            "file://evilhost/share/a.mkv",
+            "file:////server/share/a.mkv",
+            "file:///tmp/a%0Ab.mkv",
+            "file:///tmp/a%0Db.mkv",
+            "file:///tmp/a%1Bb.mkv",
+            "/tmp/a\x1bb.mkv",
+            "/tmp/a\x7fb.mkv",
+        ] {
+            assert!(pasted_sources(bad).is_empty(), "{bad:?}");
+        }
     }
 
     #[test]

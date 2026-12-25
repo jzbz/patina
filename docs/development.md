@@ -278,8 +278,9 @@ comment are the same statement, and a change to one goes in the others.
   IINA's command when it has one, so the interface, the menu and key
   bindings share them.
 - `unsafe` stays in `src/mpv/`, `src/video/` and the operating-system
-  bindings (`src/macos.rs`, `src/media_controls/`, `src/inhibit.rs`), each
-  block with a `SAFETY` comment.
+  bindings (`src/macos.rs`, `src/media_controls/`, `src/inhibit.rs`,
+  `src/instance.rs`, `src/associations.rs`, `src/wayland.rs`,
+  `src/platform.rs`), each block with a `SAFETY` comment.
 - Follow IINA's behaviour and defaults unless the platform makes that
   wrong; record the difference as "adapted" in parity.md.
 - Patina contains no IINA code, artwork or text (IINA is GPL-3.0). Describe

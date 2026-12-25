@@ -491,12 +491,24 @@ fn claim_with(
 /// longer runs, in this Patina or another: no download holds its lock, and
 /// nothing has written to it for `LEFT_AFTER`.
 fn left_behind(path: &Path) -> bool {
-    let Ok(file) = File::open(path) else {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let Ok(file) = options.open(path) else {
         return false;
     };
-    let idle = file
-        .metadata()
-        .and_then(|metadata| metadata.modified())
+    let Ok(metadata) = file.metadata() else {
+        return false;
+    };
+    if !metadata.is_file() {
+        return false;
+    }
+    let idle = metadata
+        .modified()
         .ok()
         .and_then(|modified| modified.elapsed().ok())
         .is_some_and(|idle| idle > LEFT_AFTER);

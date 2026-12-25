@@ -90,7 +90,7 @@ define_class!(
                 .filter(|url| crate::scheme::is_link(url) || crate::scheme::is_stream(url))
                 .collect();
             if !urls.is_empty() {
-                open(urls);
+                open_urls(urls);
             }
         }
     }
@@ -212,6 +212,31 @@ fn open(sources: Vec<String>) {
     };
     let _ = slint::invoke_from_event_loop(move || {
         crate::app::App::with_current(|app| {
+            app.open_request(request);
+        });
+    });
+}
+
+/// Hands URLs from a macOS get-URL Apple event to Patina, marking direct
+/// stream URLs as link-originated so playlist screening matches `patina://`.
+fn open_urls(sources: Vec<String>) {
+    if sources.is_empty() {
+        return;
+    }
+    let streams: Vec<String> = sources
+        .iter()
+        .filter(|url| !crate::scheme::is_link(url) && crate::scheme::is_stream(url))
+        .cloned()
+        .collect();
+    let request = crate::instance::Request {
+        sources,
+        ..Default::default()
+    };
+    let _ = slint::invoke_from_event_loop(move || {
+        crate::app::App::with_current(|app| {
+            if !streams.is_empty() {
+                crate::scheme::note_link_sources(&app.link_sources(), &streams);
+            }
             app.open_request(request);
         });
     });

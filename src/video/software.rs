@@ -191,8 +191,16 @@ fn run(mpv: &Arc<Mpv>, shared: &Arc<Shared>, sender: &async_channel::Sender<Mess
             )
         };
         // Also acknowledges mpv's update, which it waits for before the next.
+        const MAX_SOFTWARE_SIDE: u32 = 16_384;
+        const MAX_SOFTWARE_PIXELS: u64 = 64_000_000;
         let frame = context.frame_ready();
-        if !(frame || resized) || width == 0 || height == 0 {
+        if !(frame || resized)
+            || width == 0
+            || height == 0
+            || width > MAX_SOFTWARE_SIDE
+            || height > MAX_SOFTWARE_SIDE
+            || u64::from(width) * u64::from(height) > MAX_SOFTWARE_PIXELS
+        {
             continue;
         }
         let mut buffer = SharedPixelBuffer::<Rgba8Pixel>::new(width, height);

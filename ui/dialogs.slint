@@ -330,7 +330,9 @@ export component OnlineSubtitlesDialog inherits Modal {
                     text <=> OnlineSubs.query;
                     placeholder-text: "A title or file name";
                     accepted(text) => {
-                        OnlineSubs.search(text);
+                        if !OnlineSubs.busy && text != "" {
+                            OnlineSubs.search(text);
+                        }
                     }
                 }
                 TextButton {

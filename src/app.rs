@@ -1560,6 +1560,12 @@ impl App {
             media_controls::Command::Quit => self.quit(),
             media_controls::Command::OpenUri(uri) => {
                 if let Some(source) = open_uri_source(&uri) {
+                    if crate::scheme::is_stream(&source) {
+                        crate::scheme::note_link_sources(
+                            &self.link_sources,
+                            std::slice::from_ref(&source),
+                        );
+                    }
                     self.open_sources(vec![source], false);
                 } else {
                     log::warn!("ignoring unsupported URI from media controls: {uri:?}");
@@ -1579,37 +1585,90 @@ impl App {
     /// `section` says the YouTube section sent them. It goes by the last time,
     /// as the same address opened another way isn't the section's.
     pub fn note_opened(&self, sources: &[String], section: bool) {
-        if !self.prefs().record_history {
+        if !self.prefs().record_history || sources.is_empty() {
             return;
         }
         let mut history = self.history.borrow_mut();
-        for source in sources.iter().rev() {
+        if sources.len() == 1 {
+            let source = &sources[0];
             if let Some(first) = history.entries.first_mut()
                 && &first.path == source
             {
                 first.section = section;
-                continue;
+            } else {
+                let previous = history
+                    .entries
+                    .iter()
+                    .find(|entry| &entry.path == source)
+                    .cloned();
+                let title = self
+                    .jellyfin
+                    .entry_title(source)
+                    .or_else(|| self.youtube.title_of(source))
+                    .unwrap_or_else(|| file_name(source));
+                let mut entry = previous.unwrap_or_else(|| HistoryEntry {
+                    path: source.clone(),
+                    title,
+                    played_at: settings::now(),
+                    duration: 0.0,
+                    position: 0.0,
+                    section,
+                });
+                entry.section = section;
+                history.record(entry);
             }
-            let previous = history
-                .entries
-                .iter()
-                .find(|entry| &entry.path == source)
-                .cloned();
-            let title = self
-                .jellyfin
-                .entry_title(source)
-                .or_else(|| self.youtube.title_of(source))
-                .unwrap_or_else(|| file_name(source));
-            let mut entry = previous.unwrap_or_else(|| HistoryEntry {
-                path: source.clone(),
-                title,
-                played_at: settings::now(),
-                duration: 0.0,
-                position: 0.0,
-                section,
-            });
-            entry.section = section;
-            history.record(entry);
+        } else {
+            // Batch update in O(S + H): keep each source's first occurrence
+            // (matching the reverse loop where earlier sources end up in front)
+            // and keep untouched history entries behind them in their original
+            // order.
+            let old = std::mem::take(&mut history.entries);
+            let mut positions: std::collections::HashMap<&str, usize> =
+                std::collections::HashMap::with_capacity(old.len());
+            for (index, entry) in old.iter().enumerate() {
+                positions.entry(entry.path.as_str()).or_insert(index);
+            }
+            let now = settings::now();
+            let mut seen: std::collections::HashSet<&str> =
+                std::collections::HashSet::with_capacity(sources.len());
+            let mut front = Vec::with_capacity(sources.len().min(settings::HISTORY_LIMIT));
+            for source in sources {
+                if !seen.insert(source.as_str()) {
+                    continue;
+                }
+                if front.len() >= settings::HISTORY_LIMIT {
+                    break;
+                }
+                let mut entry = positions
+                    .get(source.as_str())
+                    .map(|&index| old[index].clone())
+                    .unwrap_or_else(|| {
+                        let title = self
+                            .jellyfin
+                            .entry_title(source)
+                            .or_else(|| self.youtube.title_of(source))
+                            .unwrap_or_else(|| file_name(source));
+                        HistoryEntry {
+                            path: source.clone(),
+                            title,
+                            played_at: now,
+                            duration: 0.0,
+                            position: 0.0,
+                            section,
+                        }
+                    });
+                entry.section = section;
+                front.push(entry);
+            }
+            for entry in old {
+                if front.len() >= settings::HISTORY_LIMIT {
+                    break;
+                }
+                if !seen.contains(entry.path.as_str()) {
+                    front.push(entry);
+                }
+            }
+            history.entries = front;
         }
         drop(history);
         self.history_changed();
@@ -1860,10 +1919,13 @@ impl App {
                 .collect();
             paths.sort_by(|a, b| crate::window::natural_cmp(a, b));
             let app = app.upgrade();
-            // The owner may have closed while the dialog was up, and its
-            // player with it; the files then go where they would without one.
-            let target =
-                target.filter(|target| app.as_ref().is_some_and(|app| app.find(target).is_some()));
+            // The owner may have closed while the dialog was up, or may have
+            // request-specific mpv options that should not apply to unrelated
+            // files; route those to a clean window.
+            let target = target.filter(|target| {
+                !target.has_own_options()
+                    && app.as_ref().is_some_and(|app| app.find(target).is_some())
+            });
             match (target, app) {
                 (Some(target), _) if append || target.is_idle() => target.open(paths, append),
                 (_, Some(app)) => {

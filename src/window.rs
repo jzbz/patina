@@ -2289,7 +2289,13 @@ impl PlayerController {
         handler!(on_open_recent, |this, path| {
             let path = String::from(path);
             if this.app().in_history(&path) {
-                this.open_again(path);
+                if this.has_own_options() {
+                    if let Some(window) = this.app().library_window() {
+                        window.open_again(path);
+                    }
+                } else {
+                    this.open_again(path);
+                }
             }
         });
         handler!(on_set_eq, |this, band, gain| this.set_eq(band, gain));
@@ -2460,6 +2466,10 @@ impl PlayerController {
             }
         }
         if media.is_empty() {
+            return;
+        }
+        if self.has_own_options() {
+            self.app().open_sources(media, false);
             return;
         }
         // Dropped with the playlist in view, files join the playlist after
@@ -2706,7 +2716,7 @@ impl PlayerController {
             // plays, signing in starts in a new window rather than behind
             // the video, where it would come up when the playlist ends.
             "jellyfin-sign-in" => {
-                let library = if self.is_idle() {
+                let library = if self.is_idle() && !self.has_own_options() {
                     if let Some(youtube) = self.youtube() {
                         youtube.hide();
                     }
@@ -2720,7 +2730,7 @@ impl PlayerController {
             }
             // The same for the YouTube section.
             "youtube" => {
-                let youtube = if self.is_idle() {
+                let youtube = if self.is_idle() && !self.has_own_options() {
                     self.youtube()
                 } else {
                     app.new_window().and_then(|window| window.youtube())
@@ -2861,7 +2871,11 @@ impl PlayerController {
                     .map(|text: String| crate::playlist::pasted_sources(&text))
                     .unwrap_or_default();
                 if !sources.is_empty() {
-                    self.insert_after_selection(&sources);
+                    if self.has_own_options() {
+                        app.open_sources(sources, true);
+                    } else {
+                        self.insert_after_selection(&sources);
+                    }
                 }
             }
             "playlist-add-subtitle" => {
@@ -2982,8 +2996,20 @@ impl PlayerController {
             return;
         }
         match kind {
-            "open-url" => self.open(vec![text.to_owned()], false),
-            "add-url" => self.open(vec![text.to_owned()], true),
+            "open-url" => {
+                if self.has_own_options() {
+                    self.app().open_sources(vec![text.to_owned()], false);
+                } else {
+                    self.open(vec![text.to_owned()], false);
+                }
+            }
+            "add-url" => {
+                if self.has_own_options() {
+                    self.app().open_sources(vec![text.to_owned()], true);
+                } else {
+                    self.open(vec![text.to_owned()], true);
+                }
+            }
             "jump-to" => match util::parse_time(text) {
                 Some(util::TimeSpec::Seconds(seconds)) => {
                     self.mark_user_action();
@@ -4587,6 +4613,18 @@ impl PlayerController {
             }
             None => return,
         };
+        // If the server signed out or switched users between on_load and
+        // FileLoaded, stop instead of sending metadata requests under another
+        // user's token.
+        let same_user = self
+            .app()
+            .jellyfin()
+            .account(&playing.server_id)
+            .is_some_and(|account| account.server.user_id == playing.user_id);
+        if !same_user {
+            self.player().command(&["stop"]);
+            return;
+        }
         self.jellyfin_position.set(playing.start);
         self.start_trickplay(&playing);
         *self.jellyfin.borrow_mut() = Some(playing);
@@ -4710,6 +4748,17 @@ impl PlayerController {
     /// asking that server stops too: it has no playback to report yet, and
     /// would start one as the user signing out.
     pub fn jellyfin_signing_out(&self, server_id: &str) {
+        {
+            let mut resolved = self
+                .jellyfin_resolved
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if resolved.as_ref().is_some_and(|entry| {
+                session::parse_entry(&entry.entry).is_some_and(|(server, _)| server == server_id)
+            }) {
+                resolved.take();
+            }
+        }
         let playing = self
             .jellyfin
             .borrow()
@@ -5202,7 +5251,7 @@ impl PlayerController {
         let session = self.app().jellyfin();
         let Some(account) = session
             .account(&playing.server_id)
-            .filter(|_| !playing.audio_only)
+            .filter(|account| !playing.audio_only && account.server.user_id == playing.user_id)
         else {
             return;
         };
@@ -5346,7 +5395,7 @@ impl PlayerController {
         let session = self.app().jellyfin();
         let Some(account) = session
             .account(&playing.server_id)
-            .filter(|_| playing.has_lyrics)
+            .filter(|account| playing.has_lyrics && account.server.user_id == playing.user_id)
         else {
             self.clear_lyrics(false);
             return;
@@ -5434,7 +5483,12 @@ impl PlayerController {
         if !prefs.thumbnails || playing.audio_only {
             return;
         }
-        let Some(account) = self.app().jellyfin().account(&playing.server_id) else {
+        let Some(account) = self
+            .app()
+            .jellyfin()
+            .account(&playing.server_id)
+            .filter(|account| account.server.user_id == playing.user_id)
+        else {
             return;
         };
         let width = prefs.thumbnail_width.clamp(40, 600) * 2;
@@ -5954,19 +6008,32 @@ impl PlayerController {
             });
         if let Err(error) = spawned {
             log::warn!("could not search for subtitles: {error}");
+            if !automatic && self.online_request.get() == request {
+                let online = self.window.global::<OnlineSubs>();
+                online.set_busy(false);
+                online.set_failed(true);
+                online.set_status("Could not start subtitle search.".into());
+            }
             return;
         }
         let weak = Rc::downgrade(self);
         let spawned = slint::spawn_local(async move {
-            let Ok(result) = receiver.recv().await else {
-                return;
-            };
+            let received = receiver.recv().await;
             let Some(this) = weak.upgrade() else {
                 return;
             };
             if this.online_request.get() != request {
                 return;
             }
+            let Ok(result) = received else {
+                if !automatic {
+                    let online = this.window.global::<OnlineSubs>();
+                    online.set_busy(false);
+                    online.set_failed(true);
+                    online.set_status("Subtitle search interrupted.".into());
+                }
+                return;
+            };
             if automatic {
                 // Only one made for this very file, and only if it still plays.
                 let exact = result
@@ -6014,6 +6081,12 @@ impl PlayerController {
         });
         if let Err(error) = spawned {
             log::warn!("{error}");
+            if !automatic && self.online_request.get() == request {
+                let online = self.window.global::<OnlineSubs>();
+                online.set_busy(false);
+                online.set_failed(true);
+                online.set_status("Could not wait for subtitle search.".into());
+            }
         }
     }
 
@@ -6088,9 +6161,11 @@ impl PlayerController {
                 this.window.global::<OnlineSubs>().set_busy(false);
             }
             match result {
-                // For the file it was found for, if that still plays.
+                // For the file it was found for, if still current and playing.
                 Ok((saved, name, remaining))
-                    if this.is_running() && this.state.borrow().path == path =>
+                    if (current || automatic)
+                        && this.is_running()
+                        && this.state.borrow().path == path =>
                 {
                     let saved = saved.to_string_lossy().into_owned();
                     let language = found.language.clone();

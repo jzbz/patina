@@ -124,6 +124,9 @@ pub struct PreferencesController {
     /// What the Jellyfin poster cache holds on disk, in bytes: counted on
     /// a thread of its own when the Jellyfin page shows, None until then.
     image_usage: Cell<Option<u64>>,
+    /// What the seek-bar thumbnail cache holds on disk, in bytes: counted on
+    /// a thread of its own when the Utilities page shows, None until then.
+    thumbnail_usage: Cell<Option<u64>>,
 }
 
 impl PreferencesController {
@@ -152,6 +155,7 @@ impl PreferencesController {
             notes: RefCell::new(std::collections::HashMap::new()),
             associating: Cell::new(false),
             image_usage: Cell::new(None),
+            thumbnail_usage: Cell::new(None),
         });
         controller.wire();
         controller.show_page(Page::General);
@@ -271,6 +275,9 @@ impl PreferencesController {
         if page == Page::Jellyfin {
             self.measure_images();
         }
+        if page == Page::Utilities {
+            self.measure_thumbnails();
+        }
     }
 
     /// The audio devices asked for on the way to this page have arrived.
@@ -278,6 +285,22 @@ impl PreferencesController {
         if self.page.get() == Page::Audio {
             self.refresh();
         }
+    }
+
+    /// Counts what the seek-bar thumbnail cache holds, off the UI thread.
+    fn measure_thumbnails(self: &Rc<Self>) {
+        let dir = self.app().paths().thumbnail_cache_dir();
+        let weak = Rc::downgrade(self);
+        crate::jellyfin::session::background(
+            "thumbnail-usage",
+            move || crate::thumbnails::cache_size(&dir),
+            move |bytes| {
+                if let Some(this) = weak.upgrade() {
+                    this.thumbnail_usage.set(Some(bytes));
+                    this.refresh();
+                }
+            },
+        );
     }
 
     /// Counts what the Jellyfin poster cache holds, for its Clear button.
@@ -435,9 +458,13 @@ impl PreferencesController {
                 if let Some(note) = self.notes.borrow().get(item.key) {
                     row.detail = note.clone().into();
                 } else if item.key == "clear-thumbnails" {
-                    let size =
-                        crate::thumbnails::cache_size(&self.app().paths().thumbnail_cache_dir());
-                    row.detail = format!("Using {:.1} MB.", size as f64 / 1e6).into();
+                    row.detail = self
+                        .thumbnail_usage
+                        .get()
+                        .map_or_else(String::new, |size| {
+                            format!("Using {:.1} MB.", size as f64 / 1e6)
+                        })
+                        .into();
                 } else if item.key == "clear-jellyfin-images" {
                     // Posters show what a library holds: signing out of a
                     // server clears them too.
@@ -613,7 +640,10 @@ impl PreferencesController {
                 clear(paths.watch_later_dir());
                 app.youtube().clear_positions();
             }
-            "clear-thumbnails" => clear(paths.thumbnail_cache_dir()),
+            "clear-thumbnails" => {
+                clear(paths.thumbnail_cache_dir());
+                self.thumbnail_usage.set(Some(0));
+            }
             "clear-jellyfin-images" => {
                 self.image_usage.set(None);
                 let cleared = app.jellyfin().images().clear();

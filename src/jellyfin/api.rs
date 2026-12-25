@@ -1205,7 +1205,7 @@ impl Client {
         let (mut response, url) =
             self.exchange("GET", url, None, Follow::SameServer, false, true)?;
         let status = response.status().as_u16();
-        if !(200..=299).contains(&status) {
+        if status != 200 {
             let error = match status {
                 400 => Error::NoDownload("The server doesn't offer this for download."),
                 401 => Error::Unauthorized,
@@ -1233,9 +1233,17 @@ impl Client {
         let length = header("content-length").and_then(|length| length.trim().parse().ok());
         // Neither a size nor chunks, the file ends where the connection
         // does, lost or not: a proxy in front of the server may send it so.
-        // Jellyfin itself always gives the size.
-        let chunked = header("transfer-encoding")
-            .is_some_and(|coding| coding.to_ascii_lowercase().contains("chunked"));
+        // Jellyfin itself always gives the size. Per RFC 9112, `chunked` must
+        // be the final transfer coding across all Transfer-Encoding headers.
+        let chunked = response
+            .headers()
+            .get_all("transfer-encoding")
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .flat_map(|value| value.split(','))
+            .map(str::trim)
+            .rfind(|token| !token.is_empty())
+            .is_some_and(|token| token.eq_ignore_ascii_case("chunked"));
         if length.is_none() && !chunked {
             return Err(Error::NoDownload(
                 "The server sends this file without its size, so a download cut short \

@@ -63,7 +63,15 @@ pub fn crop(
 
 /// Decodes a tile the server sent, within the image cache's limits.
 fn decode(bytes: &[u8]) -> Result<image::RgbImage, String> {
-    Ok(super::images::decode_image(bytes)?.into_rgb8())
+    const MAX_RGB8_BYTES: u64 = 64 * 1024 * 1024;
+    let decoded = super::images::decode_image(bytes)?;
+    let rgb_bytes = u64::from(decoded.width())
+        .saturating_mul(u64::from(decoded.height()))
+        .saturating_mul(3);
+    if rgb_bytes > MAX_RGB8_BYTES {
+        return Err("trickplay tile exceeds RGB8 size limit".into());
+    }
+    Ok(decoded.into_rgb8())
 }
 
 /// One playback's trickplay tiles, on the interface thread.

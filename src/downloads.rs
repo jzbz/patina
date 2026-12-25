@@ -622,6 +622,12 @@ fn stop_ytdl(child: &Arc<Mutex<Child>>) {
     }
 }
 
+struct VersionCache {
+    program: PathBuf,
+    stamp: Option<(u64, std::time::SystemTime)>,
+    text: String,
+}
+
 pub struct Downloads {
     app: Weak<App>,
     window: DownloadsWindow,
@@ -643,6 +649,8 @@ pub struct Downloads {
     /// so that a version read for a copy no longer chosen, as the package's
     /// slower one can answer after the user's that replaced it, is dropped.
     described: Arc<AtomicU64>,
+    /// Cached `yt-dlp --version` text keyed by (program path, size, mtime).
+    version_cache: Arc<Mutex<Option<VersionCache>>>,
 }
 
 /// Downloads of one server that ended, for the message when the last does.
@@ -741,6 +749,64 @@ fn detail(task: &Task) -> String {
     }
 }
 
+/// Runs `yt-dlp --ignore-config --version` in its own process group with a
+/// bounded timeout and output cap, returning the sanitized first line.
+fn probe_ytdl_version(program: &Path) -> Option<String> {
+    use std::io::Read;
+
+    const TIMEOUT: Duration = Duration::from_secs(5);
+    const MAX_OUTPUT: usize = 4096;
+
+    let mut command = Command::new(program);
+    command
+        .args(["--ignore-config", "--version"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    crate::platform::no_console(&mut command);
+    crate::platform::in_own_group(&mut command);
+    let mut child = command.spawn().ok()?;
+    let mut stdout = child.stdout.take()?;
+    let reader = std::thread::Builder::new()
+        .name("yt-dlp version read".into())
+        .spawn(move || {
+            let mut buf = Vec::new();
+            let _ = stdout
+                .by_ref()
+                .take(MAX_OUTPUT as u64)
+                .read_to_end(&mut buf);
+            buf
+        })
+        .ok();
+
+    let deadline = Instant::now() + TIMEOUT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if Instant::now() >= deadline => {
+                crate::platform::stop_group(&mut child);
+                let _ = child.wait();
+                break None;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+            Err(_) => break None,
+        }
+    };
+    let output = reader.and_then(|handle| handle.join().ok())?;
+    if !status.is_some_and(|s| s.success()) {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output);
+    let first = text.lines().next()?.trim();
+    let clean: String = first
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'))
+        .take(128)
+        .collect();
+    let clean = clean.trim().to_owned();
+    (!clean.is_empty()).then_some(clean)
+}
+
 fn row(task: &Task) -> DownloadRow {
     let (state, progress) = match &task.state {
         _ if task.stopping() => ("stopping", -1.0),
@@ -780,6 +846,7 @@ impl Downloads {
             ytdl_started: Cell::new(None),
             section_timer: slint::Timer::default(),
             described: Arc::new(AtomicU64::new(0)),
+            version_cache: Arc::new(Mutex::new(None)),
         });
         downloads.wire();
         let listener: Weak<dyn Listener> = Rc::downgrade(&downloads) as Weak<dyn Listener>;
@@ -871,7 +938,8 @@ impl Downloads {
         self.describe_program();
     }
 
-    /// Which yt-dlp downloads, and its version, read on a thread of its own.
+    /// Which yt-dlp downloads, and its version, read on a thread of its own
+    /// (cached by program path and file metadata).
     fn describe_program(&self) {
         let app = self.app();
         let serial = self.described.fetch_add(1, Ordering::Relaxed) + 1;
@@ -882,29 +950,42 @@ impl Downloads {
             );
             return;
         };
+        let stamp = std::fs::metadata(&program)
+            .ok()
+            .and_then(|meta| Some((meta.len(), meta.modified().ok()?)));
+        if let Some(cached) = self
+            .version_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .filter(|entry| entry.program == program && entry.stamp == stamp)
+            .map(|entry| entry.text.clone())
+        {
+            self.window.set_program(cached.into());
+            return;
+        }
         self.window
             .set_program(format!("yt-dlp at {}", program.display()).into());
         let weak = self.window.as_weak();
         let described = Arc::clone(&self.described);
+        let cache = Arc::clone(&self.version_cache);
         let spawned = std::thread::Builder::new()
             .name("yt-dlp version".into())
             .spawn(move || {
-                let mut command = Command::new(&program);
-                command.arg("--version").stdin(Stdio::null());
-                crate::platform::no_console(&mut command);
-                let version = command
-                    .output()
-                    .ok()
-                    .filter(|output| output.status.success())
-                    .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned());
-                if let Some(version) = version {
-                    let text = format!("yt-dlp {version} at {}", program.display());
-                    let _ = weak.upgrade_in_event_loop(move |window| {
-                        if described.load(Ordering::Relaxed) == serial {
-                            window.set_program(text.into());
-                        }
-                    });
-                }
+                let Some(version) = probe_ytdl_version(&program) else {
+                    return;
+                };
+                let text = format!("yt-dlp {version} at {}", program.display());
+                *cache.lock().unwrap_or_else(|e| e.into_inner()) = Some(VersionCache {
+                    program,
+                    stamp,
+                    text: text.clone(),
+                });
+                let _ = weak.upgrade_in_event_loop(move |window| {
+                    if described.load(Ordering::Relaxed) == serial {
+                        window.set_program(text.into());
+                    }
+                });
             });
         if let Err(error) = spawned {
             log::warn!("could not read yt-dlp's version: {error}");

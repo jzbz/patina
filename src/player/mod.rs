@@ -138,6 +138,9 @@ impl Player {
         set("idle", "yes".into())?;
         set("keep-open", "yes".into())?;
         set("force-window", false.into())?;
+        // mpv and FFmpeg leave TLS certificate verification off by default;
+        // verify HTTPS streams everywhere unless overridden in user options.
+        set("tls-verify", "yes".into())?;
         // A playlist made from a file's folder holds that folder's files
         // only; folders the user opens are read recursively instead (see
         // `PlayerController::load`), so subfolders never become entries.
@@ -183,6 +186,11 @@ impl Player {
                 mpv.set_property_secret(name, &crate::mpv::Secret(value.into()))
             };
             if let Err(error) = result {
+                if !value.is_empty() {
+                    return Err(format!(
+                        "could not apply secret mpv option `{name}`: {error}"
+                    ));
+                }
                 log::warn!("ignoring mpv option: {error}");
             }
         }
@@ -497,35 +505,96 @@ fn log_mpv_message(message: &crate::mpv::LogMessage) {
     log::log!(target: "mpv", level, "[{}] {text}", message.prefix);
 }
 
-/// A message from mpv with the addresses of YouTube's streams cut down to
-/// their host's name. They are signed for this user, and carry the user's
-/// public IP address, in `ip=` or `/ip/`. mpv says them when one fails to
-/// open, and for every live stream, at the level Patina logs by default, so
-/// they would otherwise reach a terminal or a journal, and from there a bug
-/// report.
+/// A message from mpv with sensitive material scrubbed: YouTube's signed
+/// `googlevideo.com` stream addresses cut down to their host name, URL
+/// credentials (`scheme://user:pass@host`) stripped, and raw ASCII control /
+/// terminal escape bytes removed.
 ///
 /// The cut goes to the next space or quote, whatever comes first, since an
 /// `edl://` address holds several others, and their query strings hold commas
 /// and semicolons.
-fn trim_stream_addresses(text: &str) -> Cow<'_, str> {
+pub(crate) fn trim_stream_addresses(text: &str) -> Cow<'_, str> {
     const HOST: &str = "googlevideo.com";
     let ends = |c: char| c.is_ascii_whitespace() || c == '\'' || c == '"';
-    if !text.contains(HOST) {
+    let has_control = |s: &str| {
+        s.bytes()
+            .any(|b| (b < 0x20 && b != b'\t' && b != b'\n') || b == 0x7f)
+    };
+    let lower = text.to_ascii_lowercase();
+    let has_host = lower.contains(HOST);
+    let has_userinfo = has_url_userinfo(text);
+    if !has_host && !has_userinfo && !has_control(text) {
         return Cow::Borrowed(text);
     }
-    let mut trimmed = String::new();
-    let mut rest = text;
-    while let Some(found) = rest.find(HOST) {
-        let start = rest[..found].rfind(ends).map_or(0, |end| end + 1);
-        let end = rest[found..]
-            .find(ends)
-            .map_or(rest.len(), |end| found + end);
-        trimmed.push_str(&rest[..start]);
-        trimmed.push_str("https://….googlevideo.com/…");
-        rest = &rest[end..];
+
+    let mut out = if has_host {
+        let mut trimmed = String::with_capacity(text.len());
+        let mut offset = 0;
+        while let Some(rel) = lower[offset..].find(HOST) {
+            let found = offset + rel;
+            let start = text[offset..found]
+                .rfind(ends)
+                .map_or(offset, |end| offset + end + 1);
+            let end = text[found..]
+                .find(ends)
+                .map_or(text.len(), |end| found + end);
+            trimmed.push_str(&text[offset..start]);
+            trimmed.push_str("https://….googlevideo.com/…");
+            offset = end;
+        }
+        trimmed.push_str(&text[offset..]);
+        trimmed
+    } else {
+        text.to_owned()
+    };
+
+    if has_url_userinfo(&out) {
+        out = strip_url_userinfo(&out);
     }
-    trimmed.push_str(rest);
-    Cow::Owned(trimmed)
+    if has_control(&out) {
+        out.retain(|c| {
+            let b = c as u32;
+            b >= 0x20 && b != 0x7f || c == '\t' || c == '\n'
+        });
+    }
+    Cow::Owned(out)
+}
+
+fn has_url_userinfo(text: &str) -> bool {
+    let mut rest = text;
+    while let Some(pos) = rest.find("://") {
+        let after = &rest[pos + 3..];
+        let end = after
+            .find(|c: char| c.is_ascii_whitespace() || matches!(c, '/' | '?' | '#' | '\'' | '"'))
+            .unwrap_or(after.len());
+        if after[..end].contains('@') {
+            return true;
+        }
+        rest = &after[end..];
+    }
+    false
+}
+
+fn strip_url_userinfo(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(pos) = rest.find("://") {
+        let authority_start = pos + 3;
+        let after = &rest[authority_start..];
+        let end = after
+            .find(|c: char| c.is_ascii_whitespace() || matches!(c, '/' | '?' | '#' | '\'' | '"'))
+            .unwrap_or(after.len());
+        let authority = &after[..end];
+        if let Some(at) = authority.rfind('@') {
+            out.push_str(&rest[..authority_start]);
+            out.push_str(&authority[at + 1..]);
+        } else {
+            out.push_str(&rest[..authority_start + end]);
+        }
+        rest = &after[end..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// `current` (mpv's `script-opts`) with `wanted` merged in, as
@@ -825,6 +894,19 @@ mod tests {
         let said = trim_stream_addresses(manifest);
         assert_eq!(said, TRIMMED);
         assert!(!said.contains("203.0.113.7"));
+        // Case-insensitive host, embedded URL credentials, and terminal escapes.
+        assert_eq!(
+            trim_stream_addresses("Failed to open https://RR3.GOOGLEVIDEO.COM/video?ip=1.2.3.4"),
+            format!("Failed to open {TRIMMED}")
+        );
+        assert_eq!(
+            trim_stream_addresses("proxy http://alice:s3cr3t@proxy.example:8080/ failed"),
+            "proxy http://proxy.example:8080/ failed"
+        );
+        assert_eq!(
+            trim_stream_addresses("bad\x1b[31mtitle\x07"),
+            "bad[31mtitle"
+        );
     }
 
     #[test]

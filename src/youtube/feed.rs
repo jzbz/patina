@@ -360,13 +360,21 @@ impl FeedVideo {
     }
 }
 
-#[derive(Debug, Serialize)]
+struct MapValues<'a>(&'a BTreeMap<VideoId, FeedVideo>);
+
+impl serde::Serialize for MapValues<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.0.values())
+    }
+}
+
+#[derive(Serialize)]
 struct File<'a> {
     schema: u64,
     last_refresh: Option<i64>,
     blocked_at: Option<i64>,
     channels: &'a BTreeMap<ChannelId, ChannelState>,
-    videos: Vec<&'a FeedVideo>,
+    videos: MapValues<'a>,
 }
 
 /// The feed as last seen.
@@ -444,19 +452,30 @@ impl SavedFeed {
     }
 
     /// The file's contents. Made on the interface thread and written on another.
-    pub fn to_bytes(&self) -> Vec<u8> {
+    pub fn to_bytes(&self) -> Option<Vec<u8>> {
         let file = File {
             schema: SCHEMA,
             last_refresh: self.last_refresh,
             blocked_at: self.blocked_at,
             channels: &self.channels,
-            videos: self.videos.values().collect(),
+            videos: MapValues(&self.videos),
         };
-        serde_json::to_vec(&file).unwrap_or_default()
+        let mut bytes =
+            Vec::with_capacity(self.videos.len().saturating_mul(160).min(16 * 1024 * 1024));
+        match serde_json::to_writer(&mut bytes, &file) {
+            Ok(()) => Some(bytes),
+            Err(error) => {
+                log::warn!("could not serialize YouTube feed: {error}");
+                None
+            }
+        }
     }
 
     /// Writes the contents `to_bytes` made.
     pub fn write(path: &Path, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
         if let Err(error) = write_atomically(path, bytes) {
             log::warn!("could not save {}: {error}", path.display());
         }
@@ -1532,7 +1551,7 @@ mod tests {
             7,
         );
         fail(&mut feed, 1, Failure::Blocked, 8);
-        SavedFeed::write(&path, &feed.to_bytes());
+        SavedFeed::write(&path, &feed.to_bytes().unwrap());
         assert_eq!(SavedFeed::load(&path), feed);
         std::fs::remove_dir_all(&folder).unwrap();
     }

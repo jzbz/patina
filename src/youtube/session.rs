@@ -330,14 +330,21 @@ fn streaming<T: Send + 'static>(
         done();
         return;
     }
+    let done = std::rc::Rc::new(RefCell::new(Some(done)));
+    let done_on_err = std::rc::Rc::clone(&done);
     let spawned = slint::spawn_local(async move {
         while let Ok(item) = receiver.recv().await {
             each(item);
         }
-        done();
+        if let Some(done) = done.borrow_mut().take() {
+            done();
+        }
     });
     if let Err(error) = spawned {
         log::warn!("could not wait for {name}: {error}");
+        if let Some(done) = done_on_err.borrow_mut().take() {
+            done();
+        }
     }
 }
 
@@ -827,9 +834,10 @@ impl Session {
         if !self.feed_changed.replace(false) {
             return None;
         }
+        let bytes = self.feed().to_bytes()?;
         let turn = self.feed_saves.get() + 1;
         self.feed_saves.set(turn);
-        Some((turn, self.feed().to_bytes()))
+        Some((turn, bytes))
     }
 
     fn refresh_finished(self: &Rc<Self>, prefs: &Preferences) {
@@ -1311,10 +1319,11 @@ impl Session {
         let held = self.history_titles();
         let mut titles = Vec::new();
         let mut rest: Vec<VideoId> = Vec::new();
+        let mut rest_seen: HashSet<VideoId> = HashSet::new();
         for (path, id) in untitled {
             match self.known_title(&id).or_else(|| held.get(&id).cloned()) {
                 Some(title) => titles.push((path, title)),
-                None if !rest.contains(&id) => rest.push(id),
+                None if rest_seen.insert(id.clone()) => rest.push(id),
                 None => {}
             }
         }
@@ -1326,9 +1335,7 @@ impl Session {
     fn known_title(&self, id: &VideoId) -> Option<String> {
         let saved = self
             .store()
-            .saved()
-            .iter()
-            .find(|saved| saved.video.id == *id)
+            .saved_by_id(id)
             .map(|saved| saved.video.title.clone());
         let fed = || self.feed().video(id).map(|video| video.title.clone());
         let sent = || self.title_of(&id.watch_url());
@@ -1592,29 +1599,53 @@ impl Session {
         );
         let weak = Rc::downgrade(self);
         let id = id.clone();
-        let finish = move |failed: Vec<(String, String)>| {
-            if let Some((_, why)) = failed.into_iter().next() {
-                done(Err(why));
-                return;
-            }
-            if let Some(session) = weak.upgrade() {
-                let removed = session.store().remove_download(&id);
-                if removed {
-                    session.save();
-                    session.notify(Change::Downloads);
+        let finish = std::rc::Rc::new(RefCell::new(Some(
+            move |outcome: Result<Vec<(String, String)>, String>| {
+                let failed = match outcome {
+                    Ok(failed) => failed,
+                    Err(why) => {
+                        done(Err(why));
+                        return;
+                    }
+                };
+                if let Some((_, why)) = failed.into_iter().next() {
+                    done(Err(why));
+                    return;
                 }
-            }
-            done(Ok(()));
-        };
+                if let Some(session) = weak.upgrade() {
+                    let removed = session.store().remove_download(&id);
+                    if removed {
+                        session.save();
+                        session.notify(Change::Downloads);
+                    }
+                }
+                done(Ok(()));
+            },
+        )));
         if cfg!(test) {
-            finish(receiver.recv_blocking().unwrap_or_default());
+            let outcome = receiver
+                .recv_blocking()
+                .map_err(|_| "Could not move the file to the trash.".to_owned());
+            if let Some(finish) = finish.borrow_mut().take() {
+                finish(outcome);
+            }
             return;
         }
+        let finish_on_err = std::rc::Rc::clone(&finish);
         let spawned = slint::spawn_local(async move {
-            finish(receiver.recv().await.unwrap_or_default());
+            let outcome = receiver
+                .recv()
+                .await
+                .map_err(|_| "Could not move the file to the trash.".to_owned());
+            if let Some(finish) = finish.borrow_mut().take() {
+                finish(outcome);
+            }
         });
         if let Err(error) = spawned {
             log::warn!("could not wait for the trash: {error}");
+            if let Some(finish) = finish_on_err.borrow_mut().take() {
+                finish(Err("Could not move the file to the trash.".to_owned()));
+            }
         }
     }
 

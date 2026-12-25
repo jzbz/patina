@@ -71,7 +71,9 @@ component PickRow inherits Rectangle {
     accessible-item-selectable: true;
     accessible-item-selected: root.selected;
     accessible-action-default => {
-        root.clicked();
+        if root.enabled {
+            root.clicked();
+        }
     }
 
     KeyFocus {

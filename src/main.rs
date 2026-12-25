@@ -64,6 +64,7 @@ pub(crate) fn install_tls_provider() {
 }
 
 fn main() -> ExitCode {
+    platform::harden_dll_search();
     let options = match cli::parse(std::env::args().skip(1)) {
         Ok(cli::Command::Run(options)) => options,
         Ok(cli::Command::Help) => {

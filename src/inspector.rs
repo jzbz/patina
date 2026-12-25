@@ -497,10 +497,14 @@ fn watch(values: &Values, watched: &[String]) -> Vec<InspectorRow> {
     }
     for name in watched {
         let (value, dim) = match values.get(name) {
-            // A Jellyfin transcode's header carries the account's token,
-            // and a screenshot of the Inspector is what one shares for help.
+            // Sensitive options (headers, proxy, yt-dlp raw options) stay
+            // hidden, and stream URLs/userinfo are scrubbed from watched values
+            // since Inspector screenshots are commonly shared for help.
             Some(Ok(_)) if secret(name) => ("(hidden)".into(), true),
-            Some(Ok(node)) => (describe(node), false),
+            Some(Ok(node)) => (
+                crate::player::trim_stream_addresses(&describe(node)).into_owned(),
+                false,
+            ),
             Some(Err(error)) => (error.clone(), true),
             None => ("…".into(), true),
         };
@@ -515,13 +519,11 @@ fn watch(values: &Values, watched: &[String]) -> Vec<InspectorRow> {
     rows
 }
 
-/// Whether a property's value may hold a secret: the HTTP headers mpv
-/// sends, by any of the names that reach them (`options/…`,
-/// `file-local-options/…`).
+/// Whether a property's value may hold a secret (HTTP headers, proxy
+/// credentials, or yt-dlp raw options), by any of the names that reach them
+/// (`options/…`, `file-local-options/…`, list suffixes, or sub-properties).
 fn secret(name: &str) -> bool {
-    name.trim()
-        .split('/')
-        .any(|part| part.eq_ignore_ascii_case("http-header-fields"))
+    crate::mpv::is_secret_option(name)
 }
 
 /// Any mpv value as text.
@@ -674,6 +676,10 @@ mod tests {
             "http-header-fields/0",
             "file-local-options/http-header-fields/0",
             "options/HTTP-Header-Fields/count",
+            "http-proxy",
+            "options/HTTP-Proxy",
+            "ytdl-raw-options",
+            "file-local-options/ytdl-raw-options-append",
         ]
         .map(str::to_owned)
         .to_vec();
@@ -684,5 +690,34 @@ mod tests {
         for row in rows.iter().filter(|row| row.removable) {
             assert_eq!(row.value.to_string(), "(hidden)", "{}", row.label);
         }
+    }
+
+    #[test]
+    fn watching_stream_open_filename_scrubs_signed_stream_and_userinfo() {
+        let mut values = Values::new();
+        values.insert(
+            "stream-open-filename".into(),
+            Ok(Node::String(
+                "https://rr1.googlevideo.com/videoplayback?ip=198.51.100.1&sig=xyz".into(),
+            )),
+        );
+        values.insert(
+            "user-data/proxy".into(),
+            Ok(Node::String("http://user:pass@proxy.local:8080/".into())),
+        );
+        let watched = vec![
+            "stream-open-filename".to_owned(),
+            "user-data/proxy".to_owned(),
+        ];
+        let rows = watch(&values, &watched);
+        let shown: Vec<String> = rows
+            .iter()
+            .filter(|row| row.removable)
+            .map(|row| row.value.to_string())
+            .collect();
+        assert_eq!(
+            shown,
+            ["https://….googlevideo.com/…", "http://proxy.local:8080/",]
+        );
     }
 }

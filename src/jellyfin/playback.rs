@@ -846,6 +846,9 @@ pub fn apply(mpv: &Mpv, options: &LoadOptions) -> Result<(), Failure> {
     }
     for (name, value) in &options.options {
         if let Err(error) = mpv.set_property(&format!("file-local-options/{name}"), value.clone()) {
+            if matches!(*name, "tls-verify" | "tls-ca-file" | "ytdl") {
+                return Err(Failure::Player(error.description()));
+            }
             log::warn!("{error}");
         }
     }
@@ -855,16 +858,17 @@ pub fn apply(mpv: &Mpv, options: &LoadOptions) -> Result<(), Failure> {
             &options.stream_options,
         ));
         if let Err(error) = mpv.set_property("file-local-options/stream-lavf-o", merged) {
+            if options.header.is_some() {
+                return Err(Failure::Player(error.description()));
+            }
             log::warn!("{error}");
         }
     }
     if let Some(header) = &options.header {
-        follow_no_redirect(mpv);
-        quiet_ffmpeg(mpv);
-        if let Err(error) = mpv.set_property_secret("file-local-options/http-header-fields", header)
-        {
-            log::warn!("{error}");
-        }
+        follow_no_redirect(mpv)?;
+        quiet_ffmpeg(mpv)?;
+        mpv.set_property_secret("file-local-options/http-header-fields", header)
+            .map_err(|error| Failure::Player(error.description()))?;
     }
     mpv.set_property("stream-open-filename", options.stream.as_str())
         .map_err(|error| Failure::Player(error.description()))
@@ -905,13 +909,12 @@ fn added_to(mut entries: Vec<(String, String)>, ours: &[(&str, &str)]) -> Vec<(S
 /// when one leads to another host or port, but follows one on the server,
 /// plain http included. Its own limit is set too, while the header goes
 /// with a file, where mpv has it: an older mpv has no such option.
-fn follow_no_redirect(mpv: &Mpv) {
+fn follow_no_redirect(mpv: &Mpv) -> Result<(), Failure> {
     if mpv.get_property("option-info/curl-max-redirects").is_err() {
-        return;
+        return Ok(());
     }
-    if let Err(error) = mpv.set_property("file-local-options/curl-max-redirects", 0i64) {
-        log::warn!("{error}");
-    }
+    mpv.set_property("file-local-options/curl-max-redirects", 0i64)
+        .map_err(|error| Failure::Player(error.description()))
 }
 
 /// At their trace level FFmpeg and mpv's libcurl stream print every
@@ -919,18 +922,17 @@ fn follow_no_redirect(mpv: &Mpv) {
 /// (`--verbose` with a level of trace asked for). While the header goes
 /// with a file, their messages stop at debug, for that file only, whatever
 /// else the levels say.
-fn quiet_ffmpeg(mpv: &Mpv) {
+fn quiet_ffmpeg(mpv: &Mpv) -> Result<(), Failure> {
     let levels = key_values(mpv, "msg-level");
     if !levels.iter().any(|(_, level)| level == "trace") {
-        return;
+        return Ok(());
     }
     // The last level that matches a module counts, and "ffmpeg" matches
     // FFmpeg's every module ("ffmpeg/demuxer" too). An mpv without libcurl
     // takes a level for a module it doesn't have.
     let capped = Value::Map(added_to(levels, &[("ffmpeg", "debug"), ("curl", "debug")]));
-    if let Err(error) = mpv.set_property("file-local-options/msg-level", capped) {
-        log::warn!("{error}");
-    }
+    mpv.set_property("file-local-options/msg-level", capped)
+        .map_err(|error| Failure::Player(error.description()))
 }
 
 // Tracks.

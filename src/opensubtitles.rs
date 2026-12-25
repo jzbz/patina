@@ -814,14 +814,22 @@ static SHARED: Mutex<Option<Arc<Client>>> = Mutex::new(None);
 /// signing in happens once; made again when either changed. Blocks: the
 /// account's password comes from the system's store.
 pub fn shared(key: &str, username: &str) -> Result<Arc<Client>, Error> {
-    let username = username.trim();
-    let mut shared = SHARED.lock().unwrap_or_else(|error| error.into_inner());
-    if let Some(client) = shared.as_ref()
-        && client.key == key.trim()
-        && client.username().unwrap_or_default() == username
-    {
-        return Ok(client.clone());
+    let key = key.trim();
+    if key.is_empty() {
+        return Err(Error::NoApiKey);
     }
+    let username = username.trim();
+    {
+        let shared = SHARED.lock().unwrap_or_else(|error| error.into_inner());
+        if let Some(client) = shared.as_ref()
+            && client.key == key
+            && client.username().unwrap_or_default() == username
+        {
+            return Ok(client.clone());
+        }
+    }
+    // Fetch keyring credentials outside the SHARED lock so a slow keyring
+    // unlock prompt cannot stall forget_shared()/sign_out_shared().
     let account = if username.is_empty() {
         None
     } else {
@@ -839,7 +847,7 @@ pub fn shared(key: &str, username: &str) -> Result<Arc<Client>, Error> {
         }
     };
     let client = Arc::new(Client::new(key, account)?);
-    *shared = Some(client.clone());
+    *SHARED.lock().unwrap_or_else(|error| error.into_inner()) = Some(client.clone());
     Ok(client)
 }
 

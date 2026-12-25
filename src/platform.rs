@@ -25,6 +25,23 @@ fn spawn(command: &mut Command) {
     }
 }
 
+/// Keeps Windows `LoadLibrary` from searching the current working directory
+/// when loading bare DLL names (`libmpv-2.dll`, `opengl32.dll`).
+pub fn harden_dll_search() {
+    #[cfg(windows)]
+    {
+        const LOAD_LIBRARY_SEARCH_DEFAULT_DIRS: u32 = 0x0000_1000;
+        unsafe extern "system" {
+            fn SetDefaultDllDirectories(directory_flags: u32) -> i32;
+        }
+        // SAFETY: SetDefaultDllDirectories takes only a bitmask flag and
+        // affects process-wide DLL search order safely before DLL loads.
+        unsafe {
+            let _ = SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+        }
+    }
+}
+
 /// Keeps a console program Patina runs (`cmd`, yt-dlp) from opening a
 /// console window on Windows, where Patina itself has none.
 pub fn no_console(command: &mut Command) -> &mut Command {

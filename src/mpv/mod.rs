@@ -266,11 +266,24 @@ impl Args {
     }
 }
 
-/// Options whose values may carry proxy passwords or yt-dlp credentials
-/// that must stay out of error messages and logs.
+/// Options whose values may carry proxy passwords, HTTP auth headers, or
+/// yt-dlp credentials that must stay out of error messages, logs, and the
+/// Inspector's Watch tab.
 pub fn is_secret_option(name: &str) -> bool {
-    let base = name.strip_prefix("file-local-options/").unwrap_or(name);
-    matches!(base, "http-proxy" | "ytdl-raw-options")
+    const LIST_SUFFIXES: &[&str] = &[
+        "-append", "-add", "-pre", "-set", "-remove", "-del", "-clr", "-toggle",
+    ];
+    name.trim().split('/').any(|part| {
+        if part.eq_ignore_ascii_case("http-proxy") {
+            return true;
+        }
+        let lower = part.to_ascii_lowercase();
+        let base = LIST_SUFFIXES
+            .iter()
+            .find_map(|suffix| lower.strip_suffix(suffix))
+            .unwrap_or(&lower);
+        matches!(base, "ytdl-raw-options" | "http-header-fields")
+    })
 }
 
 /// An mpv core that has not been initialized yet; options are set here.
@@ -981,13 +994,19 @@ mod tests {
             Some("Authorization: Token=\"abc123\"")
         );
         // Refused for want of a file, and for a NUL byte: neither error
-        // quotes the value, as the plain setter's would.
+        // quotes the value, unlike a non-secret property on the plain setter.
         let error = mpv
             .set_property_secret("file-local-options/http-header-fields", &secret)
             .unwrap_err();
         assert!(!error.to_string().contains("abc123"), "{error}");
         assert!(
-            mpv.set_property("file-local-options/http-header-fields", secret.0.clone())
+            !mpv.set_property("file-local-options/http-header-fields", secret.0.clone())
+                .unwrap_err()
+                .to_string()
+                .contains("abc123")
+        );
+        assert!(
+            mpv.set_property("file-local-options/user-agent", "abc123")
                 .unwrap_err()
                 .to_string()
                 .contains("abc123")
@@ -1009,6 +1028,23 @@ mod tests {
             .set_property_async(0, "ytdl-raw-options", "proxy=http://u:ytdl-secret@h\x00")
             .unwrap_err();
         assert!(!err.to_string().contains("ytdl-secret"), "{err}");
+
+        for name in [
+            "http-proxy",
+            "options/HTTP-Proxy",
+            "file-local-options/http-proxy",
+            "ytdl-raw-options",
+            "ytdl-raw-options-append",
+            "file-local-options/ytdl-raw-options-add",
+            "http-header-fields",
+            "options/HTTP-Header-Fields",
+            "file-local-options/http-header-fields-append",
+            "http-header-fields/0",
+        ] {
+            assert!(is_secret_option(name), "{name}");
+        }
+        assert!(!is_secret_option("user-agent"));
+        assert!(!is_secret_option("volume"));
     }
 
     #[test]

@@ -16,7 +16,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// The file's version, which goes up when an older Patina couldn't read it.
@@ -218,6 +217,8 @@ pub struct Store {
     path: PathBuf,
     saved: Saved,
     problem: Option<Problem>,
+    channel_index: HashMap<ChannelId, usize>,
+    saved_index: HashMap<VideoId, usize>,
 }
 
 impl Store {
@@ -236,10 +237,24 @@ impl Store {
         if let Some(problem) = &problem {
             log::warn!("{}: {problem}", path.display());
         }
+        let channel_index = saved
+            .channels
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (c.id.clone(), i))
+            .collect();
+        let saved_index = saved
+            .saved
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s.video.id.clone(), i))
+            .collect();
         Self {
             path,
             saved,
             problem,
+            channel_index,
+            saved_index,
         }
     }
 
@@ -270,23 +285,16 @@ impl Store {
     }
 
     pub fn is_subscribed(&self, id: &ChannelId) -> bool {
-        self.saved.channels.iter().any(|channel| channel.id == *id)
+        self.channel_index.contains_key(id)
     }
 
     /// Adds channels, or fills in what an existing row lacks. A channel keeps
     /// its place and when it was added.
     pub fn add_channels(&mut self, rows: Vec<Channel>) -> Added {
         let mut counts = Added::default();
-        let mut places: HashMap<ChannelId, usize> = self
-            .saved
-            .channels
-            .iter()
-            .enumerate()
-            .map(|(place, channel)| (channel.id.clone(), place))
-            .collect();
         for row in rows {
-            match places.get(&row.id) {
-                Some(&place) => {
+            match self.channel_index.get(&row.id).copied() {
+                Some(place) => {
                     counts.present += 1;
                     let known = &mut self.saved.channels[place];
                     if known.title.is_empty() {
@@ -299,7 +307,8 @@ impl Store {
                 None if self.saved.channels.len() >= MAX_CHANNELS => counts.skipped += 1,
                 None => {
                     counts.added += 1;
-                    places.insert(row.id.clone(), self.saved.channels.len());
+                    let place = self.saved.channels.len();
+                    self.channel_index.insert(row.id.clone(), place);
                     self.saved.channels.push(row);
                 }
             }
@@ -310,14 +319,10 @@ impl Store {
     /// Takes in what a feed or yt-dlp says of a channel subscribed to; true if
     /// that changed anything. An empty answer changes nothing.
     pub fn update_channel(&mut self, info: &ChannelInfo) -> bool {
-        let Some(known) = self
-            .saved
-            .channels
-            .iter_mut()
-            .find(|known| known.id == info.id)
-        else {
+        let Some(&place) = self.channel_index.get(&info.id) else {
             return false;
         };
+        let known = &mut self.saved.channels[place];
         let before = known.clone();
         if !info.title.is_empty() {
             known.title.clone_from(&info.title);
@@ -329,9 +334,14 @@ impl Store {
     }
 
     pub fn remove_channel(&mut self, id: &ChannelId) -> bool {
-        let before = self.saved.channels.len();
-        self.saved.channels.retain(|channel| channel.id != *id);
-        self.saved.channels.len() != before
+        let Some(place) = self.channel_index.remove(id) else {
+            return false;
+        };
+        self.saved.channels.remove(place);
+        for (idx, channel) in self.saved.channels.iter().enumerate().skip(place) {
+            self.channel_index.insert(channel.id.clone(), idx);
+        }
+        true
     }
 
     /// Watch Later, in the order rows were added.
@@ -339,8 +349,14 @@ impl Store {
         &self.saved.saved
     }
 
+    pub fn saved_by_id(&self, id: &VideoId) -> Option<&SavedVideo> {
+        self.saved_index
+            .get(id)
+            .and_then(|&place| self.saved.saved.get(place))
+    }
+
     pub fn is_saved(&self, id: &VideoId) -> bool {
-        self.saved.saved.iter().any(|saved| saved.video.id == *id)
+        self.saved_index.contains_key(id)
     }
 
     /// Adds videos, or fills in what an existing row lacks. A video keeps when
@@ -348,16 +364,9 @@ impl Store {
     /// fresh tries: this is the one way to ask again for a row given up on.
     pub fn add_saved(&mut self, rows: Vec<SavedVideo>, now: i64) -> Added {
         let mut counts = Added::default();
-        let mut places: HashMap<VideoId, usize> = self
-            .saved
-            .saved
-            .iter()
-            .enumerate()
-            .map(|(place, saved)| (saved.video.id.clone(), place))
-            .collect();
         for row in rows {
-            match places.get(&row.video.id) {
-                Some(&place) => {
+            match self.saved_index.get(&row.video.id).copied() {
+                Some(place) => {
                     counts.present += 1;
                     let known = &mut self.saved.saved[place];
                     known.video.absorb(row.video, now);
@@ -368,7 +377,8 @@ impl Store {
                 None if self.saved.saved.len() >= MAX_SAVED => counts.skipped += 1,
                 None => {
                     counts.added += 1;
-                    places.insert(row.video.id.clone(), self.saved.saved.len());
+                    let place = self.saved.saved.len();
+                    self.saved_index.insert(row.video.id.clone(), place);
                     self.saved.saved.push(row);
                 }
             }
@@ -377,9 +387,14 @@ impl Store {
     }
 
     pub fn remove_saved(&mut self, id: &VideoId) -> bool {
-        let before = self.saved.saved.len();
-        self.saved.saved.retain(|saved| saved.video.id != *id);
-        self.saved.saved.len() != before
+        let Some(place) = self.saved_index.remove(id) else {
+            return false;
+        };
+        self.saved.saved.remove(place);
+        for (idx, saved) in self.saved.saved.iter().enumerate().skip(place) {
+            self.saved_index.insert(saved.video.id.clone(), idx);
+        }
+        true
     }
 
     /// The rows still waiting for their details, up to `tries` attempts each,
@@ -401,11 +416,8 @@ impl Store {
 
     /// Takes in a saved video's details, when they have come.
     pub fn saved_details(&mut self, details: Video, now: i64) {
-        if let Some(saved) = self
-            .saved
-            .saved
-            .iter_mut()
-            .find(|saved| saved.video.id == details.id)
+        if let Some(&place) = self.saved_index.get(&details.id)
+            && let Some(saved) = self.saved.saved.get_mut(place)
         {
             saved.video.absorb(details, now);
             saved.tries = 0;
@@ -415,11 +427,8 @@ impl Store {
 
     /// Notes that asking for a saved video's details failed.
     pub fn saved_tried(&mut self, id: &VideoId, unavailable: bool) {
-        if let Some(saved) = self
-            .saved
-            .saved
-            .iter_mut()
-            .find(|saved| saved.video.id == *id)
+        if let Some(&place) = self.saved_index.get(id)
+            && let Some(saved) = self.saved.saved.get_mut(place)
         {
             saved.tries = saved.tries.saturating_add(1);
             saved.unavailable |= unavailable;
@@ -559,10 +568,14 @@ fn read(path: &Path, bytes: &[u8]) -> (Saved, Option<Problem>) {
             return (Saved::default(), Some(Problem::Corrupt { copy }));
         }
     };
-    let version = value
+    let Some(version) = value
         .get("schema")
         .and_then(Value::as_u64)
-        .unwrap_or(SCHEMA);
+        .filter(|&version| version >= 1)
+    else {
+        let copy = keep_copy(path, bytes);
+        return (Saved::default(), Some(Problem::Corrupt { copy }));
+    };
     let (saved, dropped) = rows_of(&value);
     if version > SCHEMA {
         let copy = keep_copy(path, bytes);
@@ -704,26 +717,10 @@ fn keep_copy(path: &Path, bytes: &[u8]) -> Option<PathBuf> {
 }
 
 /// Writes a file so that it is either as it was or wholly new, even if Patina
-/// or the computer stops halfway: to a temporary file beside it, brought to the
-/// disk, then renamed into place.
+/// or the computer stops halfway: to a private uniquely named temporary file
+/// beside it, brought to the disk, then renamed into place.
 pub fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let mut temporary = path.as_os_str().to_owned();
-    temporary.push(".tmp");
-    let temporary = PathBuf::from(temporary);
-    let written = (|| {
-        let mut file = std::fs::File::create(&temporary)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        drop(file);
-        std::fs::rename(&temporary, path)
-    })();
-    if written.is_err() {
-        let _ = std::fs::remove_file(&temporary);
-    }
-    written
+    crate::settings::write_atomically(path, bytes)
 }
 
 #[cfg(test)]
@@ -991,7 +988,11 @@ mod tests {
     #[test]
     fn a_list_of_the_wrong_kind_is_mentioned() {
         let folder = Folder::new("wrong-kind");
-        std::fs::write(folder.file(), br#"{"channels": "none", "saved": null}"#).unwrap();
+        std::fs::write(
+            folder.file(),
+            br#"{"schema": 1, "channels": "none", "saved": null}"#,
+        )
+        .unwrap();
         let store = Store::load(folder.file());
         assert!(matches!(
             store.problem(),
@@ -1041,11 +1042,31 @@ mod tests {
         store.add_channels(vec![channel(A, "One")]);
         store.save().unwrap();
         let before = std::fs::read(folder.file()).unwrap();
-        // The temporary file's place is taken by a folder.
-        std::fs::create_dir(folder.0.join("youtube.json.tmp")).unwrap();
-        store.add_channels(vec![channel(B, "Two")]);
-        assert!(store.save().is_err());
-        assert_eq!(std::fs::read(folder.file()).unwrap(), before);
+        // Make creating/replacing inside the folder fail so the save aborts
+        // without touching the existing file or leaving a stray temp file.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&folder.0, std::fs::Permissions::from_mode(0o500)).unwrap();
+            let writable = std::fs::File::create(folder.0.join("probe")).is_ok();
+            if !writable {
+                store.add_channels(vec![channel(B, "Two")]);
+                assert!(store.save().is_err());
+                assert_eq!(std::fs::read(folder.file()).unwrap(), before);
+            }
+            std::fs::set_permissions(&folder.0, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        #[cfg(windows)]
+        {
+            let mut perms = std::fs::metadata(folder.file()).unwrap().permissions();
+            perms.set_readonly(true);
+            std::fs::set_permissions(folder.file(), perms.clone()).unwrap();
+            store.add_channels(vec![channel(B, "Two")]);
+            assert!(store.save().is_err());
+            assert_eq!(std::fs::read(folder.file()).unwrap(), before);
+            perms.set_readonly(false);
+            std::fs::set_permissions(folder.file(), perms).unwrap();
+        }
     }
 
     #[test]
@@ -1259,5 +1280,24 @@ mod tests {
         let store = Store::load(folder.file());
         assert_eq!(store.problem(), None);
         assert_eq!(store.channels().len(), 1);
+    }
+
+    #[test]
+    fn missing_or_non_integer_schema_keeps_backup_and_marks_corrupt() {
+        for raw in [
+            r#"{"channels": []}"#,
+            r#"{"schema": "2"}"#,
+            r#"{"schema": 0}"#,
+        ] {
+            let folder = Folder::new("bad-schema");
+            std::fs::write(folder.file(), raw).unwrap();
+            let store = Store::load(folder.file());
+            match store.problem() {
+                Some(Problem::Corrupt { copy: Some(copy) }) => {
+                    assert_eq!(std::fs::read_to_string(copy).unwrap(), raw);
+                }
+                other => panic!("expected Corrupt with backup for {raw}, got {other:?}"),
+            }
+        }
     }
 }

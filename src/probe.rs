@@ -116,29 +116,45 @@ fn headless() -> Result<Mpv, String> {
     builder.initialize().map_err(|error| error.to_string())
 }
 
+fn stop_and_drain(mpv: &Mpv) {
+    let _ = mpv.command(&["stop"]);
+    let deadline = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < deadline {
+        match mpv.wait_event(0.02) {
+            None | Some(Event::EndFile { .. } | Event::Shutdown) => break,
+            _ => {}
+        }
+    }
+    while mpv.wait_event(0.0).is_some() {}
+}
+
 fn probe(mpv: &Mpv, path: &str, req_gen: u64, current: &AtomicU64) -> Outcome {
+    if path == "-" {
+        return Outcome::Done(None);
+    }
+    while mpv.wait_event(0.0).is_some() {}
     if mpv.command(&["loadfile", path, "replace"]).is_err() {
         return Outcome::Done(None);
     }
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         if req_gen < current.load(Ordering::Relaxed) {
-            let _ = mpv.command(&["stop"]);
+            stop_and_drain(mpv);
             return Outcome::Skipped;
         }
         if Instant::now() > deadline {
             log::debug!("timed out reading {path}");
-            let _ = mpv.command(&["stop"]);
+            stop_and_drain(mpv);
             return Outcome::Done(None);
         }
         match mpv.wait_event(0.2) {
             Some(Event::FileLoaded) => break,
-            Some(Event::EndFile { error: Some(_), .. }) => return Outcome::Done(None),
+            Some(Event::EndFile { .. } | Event::Shutdown) => return Outcome::Done(None),
             _ => {}
         }
     }
     let Ok(duration) = mpv.get_property("duration") else {
-        let _ = mpv.command(&["stop"]);
+        stop_and_drain(mpv);
         return Outcome::Done(None);
     };
     let duration = duration.as_f64().unwrap_or(0.0);

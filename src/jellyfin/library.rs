@@ -2851,6 +2851,11 @@ impl LibraryController {
             if !has_latest || excluded.contains(&view.id) {
                 continue;
             }
+            let Some(origin) = self.account() else {
+                break;
+            };
+            let asked_server = origin.server.id;
+            let asked_client = origin.client;
             let row = format!("latest-{}", view.id);
             self.rank.borrow_mut().insert(row.clone(), 2 + index);
             let title = format!("Latest in {}", view.name);
@@ -2881,9 +2886,7 @@ impl LibraryController {
                             }
                         }
                         Err(error) => {
-                            if let Some(account) = this.account() {
-                                this.load_failed(&account.server.id, &account.client, error);
-                            }
+                            this.load_failed(&asked_server, &asked_client, error);
                         }
                     }
                     this.latest_pending
@@ -4012,6 +4015,11 @@ impl LibraryController {
             *entry
         };
         let before = Marks::of(&item);
+        let before_data = item.user_data.clone();
+        let before_resume = {
+            let detail = self.library().get_detail();
+            (detail.id == id).then_some(detail.resume)
+        };
         let mut after = before;
         change(&mut after);
         self.apply_marks(id, kind, after, None);
@@ -4051,7 +4059,17 @@ impl LibraryController {
                     Ok(_) => {}
                     Err(error) => {
                         if latest {
-                            this.apply_marks(&item.id, kind, before, None);
+                            this.apply_marks(&item.id, kind, before, before_data.as_ref());
+                            if kind == MarkKind::Played
+                                && let Some(resume) = before_resume
+                            {
+                                let library = this.library();
+                                let mut detail = library.get_detail();
+                                if detail.id == item.id {
+                                    detail.resume = resume;
+                                    library.set_detail(detail);
+                                }
+                            }
                         }
                         if error == Error::Unauthorized {
                             this.session.unauthorized(&server_id, &asked);

@@ -630,21 +630,36 @@ fn color_name(value: &str) -> String {
 
 /// The picture `screenshot-raw` gave, made no larger than `COVER_SIZE`.
 fn cover_picture(node: &Node) -> Option<SharedPixelBuffer<Rgb8Pixel>> {
+    const MAX_COVER_SIDE: u32 = 8192;
+    const MAX_COVER_PIXELS: usize = 16_777_216;
+
     let width = u32::try_from(node.get("w")?.as_i64()?).ok()?;
     let height = u32::try_from(node.get("h")?.as_i64()?).ok()?;
     let stride = usize::try_from(node.get("stride")?.as_i64()?).ok()?;
     // The default format, which has its blue first and a byte of padding.
-    if node.get("format").and_then(Node::as_str) != Some("bgr0") || width == 0 || height == 0 {
+    if node.get("format").and_then(Node::as_str) != Some("bgr0")
+        || width == 0
+        || height == 0
+        || width > MAX_COVER_SIDE
+        || height > MAX_COVER_SIDE
+    {
+        return None;
+    }
+    let pixels = (width as usize).checked_mul(height as usize)?;
+    if pixels > MAX_COVER_PIXELS {
         return None;
     }
     let Node::Bytes(data) = node.get("data")? else {
         return None;
     };
-    let row_bytes = width as usize * 4;
-    if stride < row_bytes || data.len() < stride * (height as usize - 1) + row_bytes {
+    let row_bytes = (width as usize).checked_mul(4)?;
+    let min_bytes = stride
+        .checked_mul(height as usize - 1)?
+        .checked_add(row_bytes)?;
+    if stride < row_bytes || data.len() < min_bytes {
         return None;
     }
-    let mut rgb = Vec::with_capacity(width as usize * height as usize * 3);
+    let mut rgb = Vec::with_capacity(pixels.checked_mul(3)?);
     for line in data.chunks(stride).take(height as usize) {
         for [blue, green, red, _] in line[..row_bytes].as_chunks::<4>().0 {
             rgb.extend_from_slice(&[*red, *green, *blue]);
@@ -703,6 +718,18 @@ mod tests {
             .find(|row| !row.section && row.label == label)
             .filter(|row| !row.dim)
             .map(|row| row.value.to_string())
+    }
+
+    #[test]
+    fn cover_picture_rejects_oversized_dimensions() {
+        let huge = map(vec![
+            ("w", Node::Int(100_000)),
+            ("h", Node::Int(100_000)),
+            ("stride", Node::Int(400_000)),
+            ("format", string("bgr0")),
+            ("data", Node::Bytes(Vec::new())),
+        ]);
+        assert!(cover_picture(&huge).is_none());
     }
 
     #[test]

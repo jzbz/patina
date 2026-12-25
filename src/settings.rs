@@ -964,7 +964,7 @@ pub struct History {
     pub entries: Vec<HistoryEntry>,
 }
 
-const HISTORY_LIMIT: usize = 1000;
+pub(crate) const HISTORY_LIMIT: usize = 1000;
 
 impl History {
     /// Moves `path` to the front, keeping one entry per file.
@@ -1139,16 +1139,50 @@ pub fn load_json<T: for<'de> Deserialize<'de> + Default>(path: &Path) -> T {
     }
 }
 
-/// Writes JSON atomically: to a temporary file, then renamed into place.
+/// Writes bytes atomically to a private file: creates a uniquely named
+/// temporary sibling (`O_CREAT | O_EXCL`, mode `0o600` on Unix), writes and
+/// syncs it to disk, and renames it into place. Cleans up the temporary file
+/// on error.
+pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let pid = std::process::id();
+    let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let mut temporary = path.as_os_str().to_owned();
+    temporary.push(format!(".{pid}.{seq}.tmp"));
+    let temporary = PathBuf::from(temporary);
+    let written = (|| {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&temporary)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&temporary, path)
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    written
+}
+
+/// Writes JSON atomically: to a private temporary file, synced, then renamed
+/// into place.
 pub fn save_json<T: Serialize>(path: &Path, value: &T) {
     let result = (|| -> std::io::Result<()> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
         let bytes = serde_json::to_vec_pretty(value).map_err(std::io::Error::other)?;
-        let temporary = path.with_extension("json.tmp");
-        std::fs::write(&temporary, bytes)?;
-        std::fs::rename(&temporary, path)
+        write_atomically(path, &bytes)
     })();
     if let Err(error) = result {
         log::warn!("could not save {}: {error}", path.display());

@@ -143,7 +143,8 @@ for as long as it runs, where a process list can show it, as with any
 program's arguments. Errors from the section's own yt-dlp calls have the
 search text, stream addresses and a proxy's password cut out before they are
 shown or kept (`ytdlp::scrub`), and `player/mod.rs` cuts stream addresses out
-of what mpv logs.
+of what mpv logs (unless `--verbose` is passed, which turns on mpv's own
+`terminal=yes` output directly).
 
 The Flatpak has every permission this needs already: it asks for no new one.
 Its metainfo's comment on the content rating sums this up, and the site's

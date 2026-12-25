@@ -195,7 +195,7 @@ impl Store {
 /// for good when it is next saved over.
 fn keep_aside(path: &Path, bytes: &[u8]) {
     let copy = path.with_extension("json.bad");
-    match std::fs::write(&copy, bytes) {
+    match crate::settings::write_atomically(&copy, bytes) {
         Ok(()) => log::warn!("kept a copy of it as {}", copy.display()),
         Err(error) => log::warn!("could not keep a copy as {}: {error}", copy.display()),
     }
@@ -268,6 +268,13 @@ fn new_device_id() -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+fn valid_keyring_part(part: &str) -> bool {
+    !part.is_empty()
+        && !part
+            .bytes()
+            .any(|byte| byte == b'/' || byte == b'\\' || byte < 0x20 || byte == 0x7f)
+}
+
 /// The token's account name in the system's store.
 pub fn token_account(server_id: &str, user_id: &str) -> String {
     format!("{server_id}/{user_id}")
@@ -283,16 +290,25 @@ use crate::credentials as secrets;
 
 /// The saved token for an account, if there is one. Blocks.
 pub fn load_token(server_id: &str, user_id: &str) -> Result<Option<String>, String> {
+    if !valid_keyring_part(server_id) || !valid_keyring_part(user_id) {
+        return Err("invalid Jellyfin keyring account identifier".into());
+    }
     secrets::get(TOKEN_SERVICE, &token_account(server_id, user_id))
 }
 
 /// Blocks.
 pub fn save_token(server_id: &str, user_id: &str, token: &str) -> Result<(), String> {
+    if !valid_keyring_part(server_id) || !valid_keyring_part(user_id) {
+        return Err("invalid Jellyfin keyring account identifier".into());
+    }
     secrets::set(TOKEN_SERVICE, &token_account(server_id, user_id), token)
 }
 
 /// Blocks; deleting a token that isn't there succeeds.
 pub fn delete_token(server_id: &str, user_id: &str) -> Result<(), String> {
+    if !valid_keyring_part(server_id) || !valid_keyring_part(user_id) {
+        return Ok(());
+    }
     secrets::delete(TOKEN_SERVICE, &token_account(server_id, user_id))
 }
 
@@ -465,5 +481,15 @@ mod tests {
             std::fs::read_to_string(&file).unwrap(),
             "{\"device_id\": \"abc"
         );
+    }
+
+    #[test]
+    fn keyring_token_helpers_reject_slashes_and_control_chars() {
+        assert!(save_token("a/b", "c", "tok").is_err());
+        assert!(save_token("a", "b/c", "tok").is_err());
+        assert!(save_token("", "c", "tok").is_err());
+        assert!(save_token("a", "b\0c", "tok").is_err());
+        assert!(load_token("a/b", "c").is_err());
+        assert!(load_token("a", "b/c").is_err());
     }
 }

@@ -58,12 +58,12 @@ pub fn parse(link: &str) -> Result<Request, String> {
             "full_screen" => request.fullscreen = on,
             "pip" => request.pip = on,
             _ => match name.strip_prefix("mpv_") {
+                Some(option) if has_control_byte(&value) => {
+                    return Err(format!(
+                        "mpv option {option:?} in a patina:// link contains a control character"
+                    ));
+                }
                 Some(option) if SAFE_MPV_OPTIONS.contains(&option) => {
-                    if has_control_byte(&value) {
-                        return Err(format!(
-                            "mpv option {option:?} in a patina:// link contains a control character"
-                        ));
-                    }
                     request.mpv_options.push((option.to_owned(), value));
                 }
                 Some(option) => log::warn!("ignoring mpv option {option:?} from a patina:// link"),
@@ -182,12 +182,14 @@ const NETWORK_SCHEMES: &[&str] = &[
 ];
 
 /// IINA's AppData.safeMPVOptions, less those with which a page could turn
-/// off certificate checks (tls-verify), make Patina louder than it can
-/// otherwise be (volume-max, volume-gain, volume-gain-max, volume-gain-min,
-/// and replaygain with its preamp, fallback and clip, which follow the
-/// stream's own tags) or use up memory and threads (demuxer-max-bytes, demuxer-max-back-bytes,
-/// demuxer-lavf-probesize, demuxer-lavf-analyzeduration, vd-lavc-threads,
-/// ad-lavc-threads, hwdec-threads, hwdec-extra-frames).
+/// off certificate checks (tls-verify), inject custom HTTP headers or enable
+/// mpv's cookie jar (http-header-fields, cookies), make Patina louder than it
+/// can otherwise be (volume-max, volume-gain, volume-gain-max,
+/// volume-gain-min, and replaygain with its preamp, fallback and clip, which
+/// follow the stream's own tags) or use up memory and threads
+/// (demuxer-max-bytes, demuxer-max-back-bytes, demuxer-lavf-probesize,
+/// demuxer-lavf-analyzeduration, vd-lavc-threads, ad-lavc-threads,
+/// hwdec-threads, hwdec-extra-frames).
 const SAFE_MPV_OPTIONS: &[&str] = &[
     // Track selection.
     "aid",
@@ -375,8 +377,6 @@ const SAFE_MPV_OPTIONS: &[&str] = &[
     "cache-pause-wait",
     "cache-pause-initial",
     "force-seekable",
-    "http-header-fields",
-    "cookies",
     // Demuxers, the audio resampler and others.
     "demuxer-readahead-secs",
     "demuxer-mkv-subtitle-preroll",
@@ -482,7 +482,7 @@ mod tests {
         assert!(parse("patina://open?url=https://a%zz").is_err());
 
         let request = parse(
-            "patina://open?url=https://a&mpv_script=/tmp/x.lua&mpv_volume-max=1000&mpv_tls-verify=no&mpv_vd-lavc-threads=9999&mpv_volume=50",
+            "patina://open?url=https://a&mpv_script=/tmp/x.lua&mpv_volume-max=1000&mpv_tls-verify=no&mpv_vd-lavc-threads=9999&mpv_http-header-fields=X-Track:1&mpv_cookies=yes&mpv_volume=50",
         )
         .unwrap();
         assert_eq!(request.mpv_options, [("volume".into(), "50".into())]);

@@ -8,7 +8,7 @@
 
 use crate::mpv::render::RenderContext;
 use crate::mpv::{Event, Mpv, Node};
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -372,15 +372,7 @@ fn write_cache(file: &Path, jpegs: &[Option<Vec<u8>>]) {
         );
         return;
     }
-    let result = (|| -> std::io::Result<()> {
-        if let Some(dir) = file.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let temporary = file.with_extension("partial");
-        std::fs::File::create(&temporary)?.write_all(&data)?;
-        std::fs::rename(&temporary, file)
-    })();
-    if let Err(error) = result {
+    if let Err(error) = crate::settings::write_atomically(file, &data) {
         log::warn!("could not cache thumbnails in {}: {error}", file.display());
     }
 }
@@ -494,6 +486,7 @@ pub fn cache_size(dir: &Path) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
 
     /// A short clip of `source`, a lavfi graph, made on the fly so the
     /// tests need no fixtures.

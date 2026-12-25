@@ -803,6 +803,11 @@ impl Session {
         token: String,
         unsaved: impl FnOnce() + 'static,
     ) -> Result<(), Error> {
+        if !plain_id(&server.id) || !plain_id(&server.user_id) {
+            return Err(Error::SignIn(
+                "The server returned an invalid server or user ID.".into(),
+            ));
+        }
         if let Some(existing) = self.store.borrow().origin_conflict(&server) {
             return Err(Error::SignIn(format!(
                 "Another server ({}) is already saved with this server ID.",
@@ -812,6 +817,7 @@ impl Session {
         let id = server.id.clone();
         let user_id = server.user_id.clone();
         let client = self.client_for(&server, &token)?;
+        let save_client = client.clone();
         let switching = self
             .account(&id)
             .is_some_and(|account| account.server.user_id != server.user_id);
@@ -834,13 +840,16 @@ impl Session {
                     log::warn!("could not save the Jellyfin sign-in: {error}");
                     if let Some(session) = weak.upgrade() {
                         // Do not leave jellyfin.json pointing at a user whose
-                        // token was not persisted in the keyring.
-                        session.store.borrow_mut().update(&save_server_id, |saved| {
-                            if saved.user_id == save_user_id {
-                                saved.user_id.clear();
-                                saved.user_name.clear();
-                            }
-                        });
+                        // token was not persisted in the keyring, unless a
+                        // newer sign-in has already replaced this client.
+                        if session.is_current(&save_server_id, &save_client) {
+                            session.store.borrow_mut().update(&save_server_id, |saved| {
+                                if saved.user_id == save_user_id {
+                                    saved.user_id.clear();
+                                    saved.user_name.clear();
+                                }
+                            });
+                        }
                         if !session.told_unsaved.replace(true) {
                             unsaved();
                         }
