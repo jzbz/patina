@@ -1,6 +1,6 @@
 import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Media, Actions, Platform } from "globals.slint";
+import { Media, Actions, Platform, RecentItem } from "globals.slint";
 import { IconButton, SectionTitle } from "widgets.slint";
 import { Library } from "library-model.slint";
 
@@ -147,12 +147,100 @@ component WelcomeAction inherits Rectangle {
     }
 }
 
+component RecentRow inherits Rectangle {
+    in property <RecentItem> item;
+    callback open;
+    callback remove;
+    callback menu(length, length);
+    height: 48px;
+    border-radius: Theme.panel-radius;
+    background: touch.has-hover || remove.has-hover ? Theme.hover : transparent;
+    animate background { duration: 100ms; }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.open();
+        }
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                root.menu(self.mouse-x, self.mouse-y);
+            }
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 10px;
+        Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: 30px;
+            height: 30px;
+            border-radius: 7px;
+            border-width: 1px;
+            border-color: #ffffff10;
+            background: root.item.kind == "jellyfin" ? #9b87f524
+                : root.item.kind == "youtube" ? #ff6b6b22
+                : root.item.kind == "audio" ? #d9a45b24
+                : root.item.kind == "stream" ? #7dc4e422
+                : Theme.accent-soft;
+            Image {
+                source: root.item.kind == "jellyfin" ? @image-url("icons/server.svg")
+                    : root.item.kind == "youtube" ? @image-url("icons/list-video.svg")
+                    : root.item.kind == "audio" ? @image-url("icons/music.svg")
+                    : root.item.kind == "stream" ? @image-url("icons/link.svg")
+                    : @image-url("icons/file-play.svg");
+                width: 16px;
+                height: 16px;
+                colorize: root.item.kind == "jellyfin" ? #b5a6ff
+                    : root.item.kind == "youtube" ? #ff8787
+                    : root.item.kind == "audio" ? #e2b472
+                    : root.item.kind == "stream" ? #7dc4e4
+                    : Theme.playing;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            Text {
+                text: root.item.title;
+                color: Theme.text;
+                font-size: Theme.font-normal;
+                overflow: elide;
+            }
+            Text {
+                text: root.item.detail;
+                color: Theme.tertiary-text;
+                font-size: Theme.font-small;
+                overflow: elide;
+            }
+        }
+        remove := IconButton {
+            y: (parent.height - self.height) / 2;
+            width: 24px;
+            height: 24px;
+            icon: @image-url("icons/x.svg");
+            icon-size: 12px;
+            hover-background: true;
+            tooltip: "Remove from Recent";
+            opacity: touch.has-hover || self.has-hover ? 1 : 0;
+            visible: touch.has-hover || self.has-hover || self.opacity > 0;
+            animate opacity { duration: 100ms; }
+            clicked => {
+                root.remove();
+            }
+        }
+    }
+}
+
 // Shown while nothing is loaded, laid out like IINA's welcome window.
 export component WelcomeView inherits Rectangle {
     in property <bool> drop-active;
     // Clear Recent was pressed. The window asks first, since clearing empties
     // the whole history.
     callback clear-recent;
+    property <string> menu-path;
     background: Theme.window-background;
     clip: true;
 
@@ -308,72 +396,52 @@ export component WelcomeView inherits Rectangle {
                     height: 1px;
                     background: Theme.panel-divider;
                 }
-                if Media.recent.length == 0: Rectangle {
+                recent-menu := ContextMenuArea {
                     vertical-stretch: 1;
-                    Text {
-                        text: "Files you play appear here.";
-                        color: Theme.tertiary-text;
-                        font-size: Theme.font-normal;
-                    }
-                }
-                if Media.recent.length > 0: ListView {
-                    vertical-stretch: 1;
-                    for item in Media.recent: Rectangle {
-                        height: 48px;
-                        border-radius: Theme.panel-radius;
-                        background: touch.has-hover ? Theme.hover : transparent;
-                        animate background { duration: 100ms; }
-                        HorizontalLayout {
-                            padding-left: 8px;
-                            padding-right: 8px;
-                            spacing: 10px;
-                            Rectangle {
-                                y: (parent.height - self.height) / 2;
-                                width: 30px;
-                                height: 30px;
-                                border-radius: 7px;
-                                border-width: 1px;
-                                border-color: #ffffff10;
-                                background: item.kind == "jellyfin" ? #9b87f524
-                                    : item.kind == "youtube" ? #ff6b6b22
-                                    : item.kind == "audio" ? #d9a45b24
-                                    : item.kind == "stream" ? #7dc4e422
-                                    : Theme.accent-soft;
-                                Image {
-                                    source: item.kind == "jellyfin" ? @image-url("icons/server.svg")
-                                        : item.kind == "youtube" ? @image-url("icons/list-video.svg")
-                                        : item.kind == "audio" ? @image-url("icons/music.svg")
-                                        : item.kind == "stream" ? @image-url("icons/link.svg")
-                                        : @image-url("icons/file-play.svg");
-                                    width: 16px;
-                                    height: 16px;
-                                    colorize: item.kind == "jellyfin" ? #b5a6ff
-                                        : item.kind == "youtube" ? #ff8787
-                                        : item.kind == "audio" ? #e2b472
-                                        : item.kind == "stream" ? #7dc4e4
-                                        : Theme.playing;
-                                }
-                            }
-                            VerticalLayout {
-                                alignment: center;
-                                Text {
-                                    text: item.title;
-                                    color: Theme.text;
-                                    font-size: Theme.font-normal;
-                                    overflow: elide;
-                                }
-                                Text {
-                                    text: item.detail;
-                                    color: Theme.tertiary-text;
-                                    font-size: Theme.font-small;
-                                    overflow: elide;
-                                }
+                    enabled: false;
+
+                    Menu {
+                        MenuItem {
+                            title: "Open";
+                            activated => {
+                                Actions.open-recent(root.menu-path);
                             }
                         }
-                        touch := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => {
+                        MenuSeparator { }
+                        MenuItem {
+                            title: "Remove from Recent";
+                            activated => {
+                                Actions.remove-recent(root.menu-path);
+                            }
+                        }
+                    }
+
+                    if Media.recent.length == 0: Rectangle {
+                        width: parent.width;
+                        height: parent.height;
+                        Text {
+                            text: "Files you play appear here.";
+                            color: Theme.tertiary-text;
+                            font-size: Theme.font-normal;
+                        }
+                    }
+                    if Media.recent.length > 0: ListView {
+                        width: parent.width;
+                        height: parent.height;
+                        for item in Media.recent: RecentRow {
+                            item: item;
+                            open => {
                                 Actions.open-recent(item.path);
+                            }
+                            remove => {
+                                Actions.remove-recent(item.path);
+                            }
+                            menu(x, y) => {
+                                root.menu-path = item.path;
+                                recent-menu.show({
+                                    x: self.absolute-position.x - recent-menu.absolute-position.x + x,
+                                    y: self.absolute-position.y - recent-menu.absolute-position.y + y,
+                                });
                             }
                         }
                     }

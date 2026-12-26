@@ -2298,6 +2298,9 @@ impl PlayerController {
                 }
             }
         });
+        handler!(on_remove_recent, |this, path| {
+            this.app().remove_from_history(&path);
+        });
         handler!(on_set_eq, |this, band, gain| this.set_eq(band, gain));
         handler!(on_activity, |this| this.mark_user_action());
         handler!(on_preview, |this, time| this.show_preview(time as f64));
@@ -9545,6 +9548,84 @@ mod tests {
         press_key(&window, Key::RightArrow);
         press_key(&window, Key::DownArrow);
         press_key(&window, Key::Return);
+        assert_eq!(*opened.borrow(), ["/a.mkv"]);
+    }
+
+    /// Hovering a recent row on the welcome screen reveals its remove button,
+    /// which removes only that item without opening it; right-clicking offers
+    /// the same removal for the row that was clicked, by path.
+    #[test]
+    fn welcome_recent_row_removes_single_item_via_button_and_context_menu() {
+        use slint::platform::{Key, PointerEventButton, WindowEvent};
+        let window = window_for_keys();
+        let opened: Rc<RefCell<Vec<String>>> = Rc::default();
+        let removed: Rc<RefCell<Vec<String>>> = Rc::default();
+        let seen_open = opened.clone();
+        let seen_remove = removed.clone();
+        window
+            .global::<Actions>()
+            .on_open_recent(move |chosen| seen_open.borrow_mut().push(chosen.to_string()));
+        window
+            .global::<Actions>()
+            .on_remove_recent(move |chosen| seen_remove.borrow_mut().push(chosen.to_string()));
+        let recent = |paths: &[&str]| {
+            let items: Vec<RecentItem> = paths
+                .iter()
+                .map(|path| RecentItem {
+                    title: path.trim_start_matches('/').into(),
+                    detail: "/videos".into(),
+                    path: (*path).into(),
+                    kind: "video".into(),
+                })
+                .collect();
+            window
+                .global::<Media>()
+                .set_recent(ModelRc::new(VecModel::from(items)));
+        };
+        show_page(&window, "welcome", "");
+        recent(&["/a.mkv", "/b.mkv"]);
+        i_slint_core::window::WindowInner::from_pub(window.window()).ensure_tree_instantiated();
+
+        let click = |pos: slint::LogicalPosition, button: PointerEventButton| {
+            let w = window.window();
+            w.dispatch_event(WindowEvent::PointerMoved { position: pos });
+            w.dispatch_event(WindowEvent::PointerPressed {
+                position: pos,
+                button,
+            });
+            w.dispatch_event(WindowEvent::PointerReleased {
+                position: pos,
+                button,
+            });
+        };
+
+        // Clicking the row body opens the item without removing it.
+        let row0 = slint::LogicalPosition::new(500.0, 135.0);
+        click(row0, PointerEventButton::Left);
+        assert_eq!(*opened.borrow(), ["/a.mkv"]);
+        assert!(removed.borrow().is_empty());
+
+        // Hovering row 0 reveals its remove button at the right edge of the
+        // card (1280 - 28 outer - 14 card - 8 row padding - 12 half button);
+        // clicking it removes only that item without opening it.
+        window
+            .window()
+            .dispatch_event(WindowEvent::PointerMoved { position: row0 });
+        let remove0 = slint::LogicalPosition::new(1218.0, 135.0);
+        click(remove0, PointerEventButton::Left);
+        assert_eq!(*removed.borrow(), ["/a.mkv"]);
+        assert_eq!(*opened.borrow(), ["/a.mkv"]);
+
+        // Right-clicking row 1 remembers its path even if the list changes
+        // while the context menu is open.
+        let row1 = slint::LogicalPosition::new(500.0, 183.0);
+        click(row1, PointerEventButton::Right);
+        recent(&["/b.mkv", "/a.mkv"]);
+        // Open, then Remove from Recent (skipping the separator).
+        press_key(&window, Key::DownArrow);
+        press_key(&window, Key::DownArrow);
+        press_key(&window, Key::Return);
+        assert_eq!(*removed.borrow(), ["/a.mkv", "/b.mkv"]);
         assert_eq!(*opened.borrow(), ["/a.mkv"]);
     }
 

@@ -1767,10 +1767,15 @@ impl App {
     }
 
     pub fn remove_from_history(&self, path: &str) {
-        self.history
-            .borrow_mut()
-            .entries
-            .retain(|entry| entry.path != path);
+        let removed = {
+            let mut history = self.history.borrow_mut();
+            let before = history.entries.len();
+            history.entries.retain(|entry| entry.path != path);
+            history.entries.len() != before
+        };
+        if !removed {
+            return;
+        }
         if let Some(id) = self.youtube.video_at(path) {
             self.youtube.forget_watch(&id);
         }
