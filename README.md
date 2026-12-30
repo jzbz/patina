@@ -159,7 +159,7 @@ also carries:
   installs for the current user, without administrator rights; and
   `patina-vX.Y.Z-windows-x86_64.zip`, the same files to run from any folder.
   Both carry libmpv, yt-dlp and an LGPL ffmpeg.
-  `winget install Patina.Patina` will install it once winget has the package.
+  With winget, `winget install Patina.Patina` installs it.
 
 Nothing else needs installing for online video or downloads. Each release
 carries the newest yt-dlp there was when its commit was made (the release

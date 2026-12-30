@@ -13,7 +13,7 @@
 # Patina starts with the installer, so there is no portable entry to move
 # anyone off.
 PackageIdentifier: Patina.Patina
-PackageVersion: 0.2.0
+PackageVersion: 0.2.1
 InstallerType: inno
 Scope: user
 UpgradeBehavior: install
@@ -93,12 +93,12 @@ FileExtensions:
 - m3u8
 - pls
 ProductCode: Patina.Patina_is1
-ReleaseDate: 2026-12-01
+ReleaseDate: 2026-12-07
 Installers:
 - Architecture: x64
-  InstallerUrl: https://github.com/jzbz/patina/releases/download/v0.2.0/patina-v0.2.0-x86_64-setup.exe
+  InstallerUrl: https://github.com/jzbz/patina/releases/download/v0.2.1/patina-v0.2.1-x86_64-setup.exe
   # Taken from the release's PGP-signed SHA256SUMS rather than computed here,
   # so the hash winget pins is the one covered by that signature.
-  InstallerSha256: 3822D1A26BFACFFD23DA422CB1DDEB60714D14AF5C71378DC785A11A24381622
+  InstallerSha256: C7060D9F7721E30230CC27390A378ADA9FC884F1A7B5E14521BD4FBF46EB351D
 ManifestType: installer
 ManifestVersion: 1.12.0

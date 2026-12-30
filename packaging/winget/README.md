@@ -4,11 +4,11 @@ Manifests for the Microsoft winget community repository. They do not live here
 in any operational sense — winget reads them from `microsoft/winget-pkgs` — but
 the first submission has to come from somewhere, and package metadata that
 strangers read before installing is worth writing deliberately rather than
-generating blind. 0.1.0 was submitted on 2026-11-12 as
-microsoft/winget-pkgs#478978 and waits for a moderator's review. `manifest/`
-holds the `0.2.0` manifest written to the checklist below; its
-`InstallerSha256` and `ReleaseDate` can only be filled in once a release is
-published and its `SHA256SUMS` signed.
+generating blind. `Patina.Patina` entered the repository on 2026-12-30 via
+microsoft/winget-pkgs#478978 (submitted for 0.1.0 on 2026-11-12 and updated to
+0.2.0 while awaiting review). `manifest/` holds the `0.2.1` manifest written
+to the checklist below, with its `InstallerSha256` taken from the release's
+signed `SHA256SUMS`.
 
 ## What ships
 
@@ -62,16 +62,12 @@ prints it in the manifest's form:
 ## The identifier
 
 `Patina.Patina`, naming the project twice, as Azzurro's `Azzurro.Azzurro`
-does; that one was merged without a request to change it. rPGP's moderators
+does; both were merged without a request to change them. rPGP's moderators
 asked for `jzbz.rPGP` instead of `rPGP.rPGP`, partly to keep it apart from an
-unrelated project of the same name, and "Patina" is a common enough word that
-they may ask the same here, for `jzbz.Patina`. The identifier is effectively
+unrelated project of the same name. The identifier is effectively
 permanent once a version is merged, since changing it later means a new
-package and an orphaned old one that silently stops updating, so if it is
-going to change, it has to be settled before the first release: the
-installer's `AppId` is the same name, and that can't change once an installer
-has shipped. In winget-pkgs the manifests live at
-`manifests/p/Patina/Patina/<version>/`.
+package and an orphaned old one that silently stops updating. In winget-pkgs
+the manifests live at `manifests/p/Patina/Patina/<version>/`.
 
 The installer's `AppId`, `Patina.Patina`, names the uninstall entry,
 `Patina.Patina_is1`, which the manifest gives as its `ProductCode`; that is
