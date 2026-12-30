@@ -464,6 +464,59 @@ component SortMenu inherits Rectangle {
     }
 }
 
+// The grid's movie genre filter, in one menu.
+component GenreMenu inherits Rectangle {
+    height: 28px;
+    min-width: button.min-width;
+    preferred-width: button.preferred-width;
+
+    button := MenuButton {
+        width: parent.width;
+        reveals: false;
+        label: "Genre";
+        text: Library.genre == "" ? "All" : "";
+        active: Library.genre != "";
+        clicked => {
+            menu.show({ x: 0, y: root.height + 4px });
+        }
+
+        // The chosen genre's title (see ChoiceMenu).
+        for choice in Library.genres: HorizontalLayout {
+            if choice.id == Library.genre: Text {
+                max-width: 220px;
+                text: choice.title;
+                color: Theme.text;
+                font-size: Theme.font-normal;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+
+    menu := ContextMenuArea {
+        enabled: false;
+        Menu {
+            MenuItem {
+                title: "All Genres";
+                checked: Library.genre == "";
+                activated => {
+                    Library.filter(Library.unplayed-only, Library.favorites-only, "");
+                    Library.scroll-offset = 0;
+                }
+            }
+            MenuSeparator { }
+            for choice in Library.genres: MenuItem {
+                title: choice.title;
+                checked: choice.id == Library.genre;
+                activated => {
+                    Library.filter(Library.unplayed-only, Library.favorites-only, choice.id);
+                    Library.scroll-offset = 0;
+                }
+            }
+        }
+    }
+}
+
 // A library: its title, tabs, sort order and filters, and its items as a
 // grid. The grid is a ListView of lines, so only the lines in sight exist;
 // the controller splits the items into lines of as many cards as fit
@@ -475,7 +528,7 @@ component GridPage inherits VerticalLayout {
     property <int> columns: max(1, round((root.available + LibraryUi.card-gap) / (LibraryUi.card-width(root.aspect) + LibraryUi.card-gap)));
     property <length> card-width: (root.available - (root.columns - 1) * LibraryUi.card-gap) / root.columns;
     property <length> line-height: root.card-width / root.aspect + LibraryUi.caption-height + 18px;
-    property <bool> filtered: Library.unplayed-only || Library.favorites-only;
+    property <bool> filtered: Library.unplayed-only || Library.favorites-only || Library.genre != "";
     // Sorting and filtering an empty library would change nothing.
     property <bool> has-controls: Library.rows.length > 0 || Library.loading || root.filtered;
     // The list's end is within a screen of sight while there is more.
@@ -560,12 +613,13 @@ component GridPage inherits VerticalLayout {
         Rectangle {
             horizontal-stretch: 1;
         }
+        if Library.genres.length > 0 || Library.genre != "": GenreMenu { }
         if Library.unplayed-filter: Chip {
             reveals: false;
             text: "Unplayed";
             checked: Library.unplayed-only;
             toggled(value) => {
-                Library.filter(value, Library.favorites-only);
+                Library.filter(value, Library.favorites-only, Library.genre);
                 Library.scroll-offset = 0;
             }
         }
@@ -574,7 +628,7 @@ component GridPage inherits VerticalLayout {
             text: "Favourites";
             checked: Library.favorites-only;
             toggled(value) => {
-                Library.filter(Library.unplayed-only, value);
+                Library.filter(Library.unplayed-only, value, Library.genre);
                 Library.scroll-offset = 0;
             }
         }
@@ -728,7 +782,7 @@ component GridPage inherits VerticalLayout {
                 TextButton {
                     text: "Clear Filters";
                     clicked => {
-                        Library.filter(false, false);
+                        Library.filter(false, false, "");
                         Library.scroll-offset = 0;
                     }
                 }

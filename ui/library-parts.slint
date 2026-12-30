@@ -862,6 +862,7 @@ export component MenuButton inherits Rectangle {
     in property <string> label;
     in property <string> text;
     in property <image> icon;
+    in property <bool> active;
     in property <bool> reveals: true;
     callback clicked;
 
@@ -869,7 +870,10 @@ export component MenuButton inherits Rectangle {
     min-width: layout.min-width;
     preferred-width: layout.preferred-width;
     border-radius: Theme.control-radius;
-    background: touch.pressed ? #ffffff2e : touch.has-hover ? #ffffff24 : #ffffff1a;
+    background: root.active ? Theme.selection : touch.pressed ? #ffffff2e : touch.has-hover ? #ffffff24 : #ffffff1a;
+    border-width: 1px;
+    border-color: root.active ? Theme.accent : transparent;
+    animate background, border-color { duration: 100ms; }
     accessible-role: button;
     accessible-label: root.label;
     accessible-description: root.text;

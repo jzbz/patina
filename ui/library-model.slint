@@ -198,6 +198,10 @@ export global Library {
     in property <bool> unplayed-filter;
     in property <bool> unplayed-only;
     in property <bool> favorites-only;
+    // Genres offered by the grid's Genre filter (movies), and the chosen
+    // genre id (empty for all genres).
+    in property <[LibraryChoice]> genres;
+    in property <string> genre;
     // Whether the grid has more to load below.
     in property <bool> more;
 
@@ -250,7 +254,8 @@ export global Library {
     callback download(string);
     callback select-tab(string);
     callback sort-by(string, bool);
-    callback filter(bool, bool);
+    // Unplayed only, favourites only, and genre id (empty for all).
+    callback filter(bool, bool, string);
     callback search(string);
     // version, audio or subtitle; the choice's id.
     callback choose(string, string);

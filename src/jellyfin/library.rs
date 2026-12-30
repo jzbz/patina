@@ -29,7 +29,7 @@ use crate::{
 };
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -42,6 +42,8 @@ const ROW_LIMIT: u32 = 16;
 const SEARCH_LIMIT: u32 = 24;
 /// Maximum number of top-level library views accepted from `/UserViews`.
 const MAX_VIEWS: usize = 64;
+/// Maximum number of genres listed in a movies library's Genre filter.
+const MAX_GENRES: u32 = 200;
 /// Typing pauses this long before a search goes out.
 const SEARCH_DELAY: Duration = Duration::from_millis(300);
 /// What a grid splits into until the view says how many fit.
@@ -232,6 +234,11 @@ impl Tab {
         )
     }
 
+    /// Whether the tab offers a Genre filter in its grid bar.
+    fn has_genre_filter(self) -> bool {
+        matches!(self, Tab::Movies)
+    }
+
     fn sorts(self) -> &'static [Sort] {
         use Sort::*;
         match self {
@@ -385,10 +392,40 @@ fn grid_request(page: &GridPage, start: u32, limit: u32) -> GridRequest {
         }
         tab => {
             query = query.parent(&page.parent).types(tab.kinds()).recursive();
+            if tab.has_genre_filter()
+                && let Some(genre) = &page.genre
+            {
+                query = query.genres(&[genre.as_str()]);
+            }
             Endpoint::Items
         }
     };
     GridRequest { endpoint, query }
+}
+
+/// Genres present in a movies library, by name, without images.
+fn grid_genres_query(parent: &str) -> ItemsQuery {
+    ItemsQuery::new()
+        .parent(parent)
+        .types(&[ItemKind::Movie])
+        .sort(&["SortName"], SortOrder::Ascending)
+        .limit(MAX_GENRES)
+        .param("enableImages", "false")
+}
+
+/// Deduplicated genre choices for the grid's Genre menu.
+fn genre_choices(items: &[BaseItemDto]) -> Vec<LibraryChoice> {
+    let mut seen = HashSet::new();
+    items
+        .iter()
+        .filter(|item| !item.id.is_empty() && !item.name.is_empty() && seen.insert(&item.id))
+        .take(MAX_GENRES as usize)
+        .map(|item| LibraryChoice {
+            id: item.id.clone().into(),
+            title: item.name.clone().into(),
+            detail: SharedString::new(),
+        })
+        .collect()
 }
 
 fn resume_query() -> ItemsQuery {
@@ -585,6 +622,7 @@ struct GridPage {
     descending: bool,
     unplayed: bool,
     favorites: bool,
+    genre: Option<String>,
 }
 
 impl GridPage {
@@ -599,6 +637,7 @@ impl GridPage {
             descending: false,
             unplayed: false,
             favorites: false,
+            genre: None,
         }
     }
 }
@@ -1891,6 +1930,11 @@ pub struct LibraryController {
     nav_end: Rc<VecModel<LibraryNav>>,
     tabs: Rc<VecModel<LibraryChoice>>,
     sorts: Rc<VecModel<LibraryChoice>>,
+    genres: Rc<VecModel<LibraryChoice>>,
+    /// Cached movie genres per library `parent` id, cleared on server change.
+    genre_cache: RefCell<HashMap<String, Vec<LibraryChoice>>>,
+    /// Library `parent` ids whose `/Genres` request is in flight or cached.
+    genres_asked: RefCell<HashSet<String>>,
     servers: Rc<VecModel<LibraryChoice>>,
     all_servers: Rc<VecModel<LibraryChoice>>,
     /// Where rows go, by id: those of a page arrive in any order.
@@ -1950,6 +1994,9 @@ impl LibraryController {
             nav_end: Rc::new(VecModel::default()),
             tabs: Rc::new(VecModel::default()),
             sorts: Rc::new(VecModel::default()),
+            genres: Rc::new(VecModel::default()),
+            genre_cache: RefCell::new(HashMap::new()),
+            genres_asked: RefCell::new(HashSet::new()),
             servers: Rc::new(VecModel::default()),
             all_servers: Rc::new(VecModel::default()),
             rank: RefCell::new(HashMap::new()),
@@ -1971,6 +2018,7 @@ impl LibraryController {
         library.set_nav_end(ModelRc::from(controller.nav_end.clone()));
         library.set_tabs(ModelRc::from(controller.tabs.clone()));
         library.set_sorts(ModelRc::from(controller.sorts.clone()));
+        library.set_genres(ModelRc::from(controller.genres.clone()));
         library.set_servers(ModelRc::from(controller.servers.clone()));
         library.set_all_servers(ModelRc::from(controller.all_servers.clone()));
         controller.wire();
@@ -2048,8 +2096,8 @@ impl LibraryController {
         on!(on_select_tab, |this, id| this.select_tab(&id));
         on!(on_sort_by, |this, id, descending| this
             .sort_by(&id, descending));
-        on!(on_filter, |this, unplayed, favorites| this
-            .filter(unplayed, favorites));
+        on!(on_filter, |this, unplayed, favorites, genre| this
+            .filter(unplayed, favorites, &genre));
         on!(on_search, |this, text| this
             .search_changed(text.to_string()));
         on!(on_choose, |this, what, id| this.choose(&what, &id));
@@ -2144,6 +2192,8 @@ impl LibraryController {
         self.me.borrow_mut().take();
         self.me_asked.set(false);
         self.views.borrow_mut().clear();
+        self.genre_cache.borrow_mut().clear();
+        self.genres_asked.borrow_mut().clear();
         self.mark_seq.borrow_mut().clear();
         let account = self.account();
         *self.user.borrow_mut() = account.as_ref().map(|a| a.server.user_id.clone());
@@ -2410,6 +2460,8 @@ impl LibraryController {
         self.people.set_vec(Vec::new());
         self.tabs.set_vec(Vec::new());
         self.sorts.set_vec(Vec::new());
+        self.genres.set_vec(Vec::new());
+        library.set_genre(SharedString::new());
         self.rank.borrow_mut().clear();
         *self.grid.borrow_mut() = GridState::default();
         self.detail.borrow_mut().take();
@@ -3157,7 +3209,71 @@ impl LibraryController {
         library.set_unplayed_filter(page.tab.keeps_played());
         library.set_unplayed_only(page.unplayed && page.tab.keeps_played());
         library.set_favorites_only(page.favorites);
+        if page.tab.has_genre_filter() {
+            library.set_genre(page.genre.as_deref().unwrap_or("").into());
+            if let Some(cached) = self.genre_cache.borrow().get(&page.parent) {
+                self.genres.set_vec(cached.clone());
+            } else {
+                self.load_grid_genres(&page.parent);
+            }
+        }
         self.load_grid_page(page, 0, first_cards(cards));
+    }
+
+    /// Loads a movies library's genres once for its Genre filter without
+    /// blocking the grid itself or surfacing an error page if `/Genres` fails.
+    fn load_grid_genres(&self, parent: &str) {
+        if !self.genres_asked.borrow_mut().insert(parent.to_owned()) {
+            return;
+        }
+        let Some(account) = self.account() else {
+            self.genres_asked.borrow_mut().remove(parent);
+            return;
+        };
+        let weak = self.this.clone();
+        let server_id = account.server.id;
+        let user_id = account.server.user_id;
+        let client = account.client;
+        let asked = client.clone();
+        let parent = parent.to_owned();
+        let query = grid_genres_query(&parent);
+        session::load(
+            move || client.genres(&query),
+            move |result| {
+                let Some(this) = weak.upgrade() else {
+                    return;
+                };
+                if !this.is_active_account(&server_id, &user_id) {
+                    if matches!(result, Err(Error::Unauthorized)) {
+                        this.session.unauthorized(&server_id, &asked);
+                    }
+                    return;
+                }
+                match result {
+                    Ok(result) => {
+                        let choices = genre_choices(&result.items);
+                        this.genre_cache
+                            .borrow_mut()
+                            .insert(parent.clone(), choices.clone());
+                        if matches!(
+                            this.top(),
+                            Some(Page::Grid(page))
+                                if page.parent == parent && page.tab.has_genre_filter()
+                        ) {
+                            this.genres.set_vec(choices);
+                        }
+                    }
+                    Err(Error::Unauthorized) => {
+                        this.genres_asked.borrow_mut().remove(&parent);
+                        this.session.unauthorized(&server_id, &asked);
+                    }
+                    Err(error) => {
+                        this.genres_asked.borrow_mut().remove(&parent);
+                        log::debug!("no movie genres for {parent}: {error}");
+                    }
+                }
+            },
+        );
     }
 
     fn load_grid_page(&self, page: &GridPage, start: usize, limit: u32) {
@@ -3349,6 +3465,7 @@ impl LibraryController {
                     page.tab = tab;
                     page.sort = Sort::Name;
                     page.descending = false;
+                    page.genre = None;
                     true
                 });
             }
@@ -3379,13 +3496,16 @@ impl LibraryController {
         });
     }
 
-    fn filter(&self, unplayed: bool, favorites: bool) {
+    fn filter(&self, unplayed: bool, favorites: bool, genre: &str) {
         self.change_grid(|page| {
-            if page.unplayed == unplayed && page.favorites == favorites {
+            let genre =
+                (!genre.is_empty() && page.tab.has_genre_filter()).then(|| genre.to_owned());
+            if page.unplayed == unplayed && page.favorites == favorites && page.genre == genre {
                 return false;
             }
             page.unplayed = unplayed;
             page.favorites = favorites;
+            page.genre = genre;
             true
         });
     }
@@ -4819,6 +4939,18 @@ mod tests {
         assert_eq!(query["limit"], "100");
         assert_eq!(query["enableTotalRecordCount"], "true");
         assert!(!query.contains_key("filters"));
+        assert!(!query.contains_key("genreIds"));
+
+        let filtered_movies = GridPage {
+            unplayed: true,
+            favorites: true,
+            genre: Some("g-scifi".into()),
+            ..movies.clone()
+        };
+        let query = pairs(&grid_request(&filtered_movies, 0, 100).query);
+        assert_eq!(query["includeItemTypes"], "Movie");
+        assert_eq!(query["filters"], "IsUnplayed,IsFavorite");
+        assert_eq!(query["genreIds"], "g-scifi");
 
         let collections = GridPage {
             tab: Tab::Collections,
@@ -4826,6 +4958,7 @@ mod tests {
             descending: true,
             unplayed: true,
             favorites: true,
+            genre: Some("g-scifi".into()),
             ..movies.clone()
         };
         let query = pairs(&grid_request(&collections, 200, 100).query);
@@ -4833,6 +4966,7 @@ mod tests {
         assert_eq!(query["sortBy"], "DateCreated,SortName");
         assert_eq!(query["sortOrder"], "Descending");
         assert_eq!(query["filters"], "IsUnplayed,IsFavorite");
+        assert!(!query.contains_key("genreIds"));
         assert_eq!(
             query["fields"],
             "PrimaryImageAspectRatio,ChildCount,CanDownload"
@@ -4841,11 +4975,13 @@ mod tests {
 
         let shows = GridPage {
             sort: Sort::Added,
+            genre: Some("g-scifi".into()),
             ..grid(Collection::Shows)
         };
         let query = pairs(&grid_request(&shows, 0, 100).query);
         assert_eq!(query["includeItemTypes"], "Series");
         assert_eq!(query["sortBy"], "DateLastContentAdded,SortName");
+        assert!(!query.contains_key("genreIds"));
 
         let music = grid(Collection::Music);
         assert_eq!(music.tab, Tab::Albums);
@@ -4902,6 +5038,40 @@ mod tests {
         assert_eq!(folder["parentId"], "lib");
         assert!(!folder.contains_key("recursive"));
         assert!(!folder.contains_key("includeItemTypes"));
+    }
+
+    #[test]
+    fn movie_genre_query_and_choices_deduplicate_and_bound() {
+        let query = pairs(&grid_genres_query("movies-lib"));
+        assert_eq!(query["parentId"], "movies-lib");
+        assert_eq!(query["includeItemTypes"], "Movie");
+        assert_eq!(query["sortBy"], "SortName");
+        assert_eq!(query["sortOrder"], "Ascending");
+        assert_eq!(query["limit"], MAX_GENRES.to_string());
+        assert_eq!(query["enableImages"], "false");
+
+        let dto = |id: &str, name: &str| BaseItemDto {
+            id: id.into(),
+            name: name.into(),
+            kind: ItemKind::Genre,
+            ..Default::default()
+        };
+        let mut items = vec![
+            dto("", "Blank Id"),
+            dto("g-empty", ""),
+            dto("g-action", "Action"),
+            dto("g-action", "Action Duplicate"),
+            dto("g-scifi", "Sci-Fi"),
+        ];
+        for i in 0..(MAX_GENRES as usize + 10) {
+            items.push(dto(&format!("g-{i}"), &format!("Genre {i}")));
+        }
+        let choices = genre_choices(&items);
+        assert_eq!(choices.len(), MAX_GENRES as usize);
+        assert_eq!(choices[0].id.as_str(), "g-action");
+        assert_eq!(choices[0].title.as_str(), "Action");
+        assert_eq!(choices[1].id.as_str(), "g-scifi");
+        assert_eq!(choices[1].title.as_str(), "Sci-Fi");
     }
 
     #[test]
@@ -5830,6 +6000,34 @@ mod tests {
             client.similar(&film.id, &similar_query()).unwrap();
             let list = playable_list(&client, &film, resume).unwrap();
             assert_eq!(list.len(), 1);
+
+            let view = views
+                .iter()
+                .find(|view| Collection::of(view.collection_type) == Some(Collection::Movies))
+                .unwrap();
+            let genres = client.genres(&grid_genres_query(&view.id)).unwrap().items;
+            let choices = genre_choices(&genres);
+            if generated() {
+                assert!(
+                    choices.iter().any(|choice| choice.title == "Mystery"),
+                    "{choices:?}"
+                );
+            }
+            if let Some(genre) = choices
+                .iter()
+                .find(|choice| choice.title == "Mystery")
+                .or_else(|| choices.first())
+            {
+                let filtered = GridPage {
+                    genre: Some(genre.id.to_string()),
+                    ..GridPage::new(&view.id, &view.id, &view.name, Collection::Movies)
+                };
+                let found = grid_request(&filtered, 0, 50).fetch(&client).unwrap().items;
+                assert!(!found.is_empty());
+                if generated() && genre.title == "Mystery" {
+                    assert!(found.iter().any(|item| item.name == "Night Signal"));
+                }
+            }
         }
         if let Some(show) = first(Collection::Shows, Tab::Shows) {
             let seasons = client.seasons(&show.id, &seasons_query()).unwrap().items;
@@ -6061,5 +6259,104 @@ mod tests {
             moving.is_empty(),
             "still moving (offset and long chains in four frames): {moving:?}"
         );
+    }
+
+    /// Selecting a genre from the Movies grid's Genre menu filters by that
+    /// genre while preserving the other filter flags, and Clear Filters on an
+    /// empty filtered grid clears the genre alongside Unplayed and Favourites.
+    #[test]
+    fn movie_grid_genre_menu_filters_and_clears() {
+        use slint::LogicalSize;
+        use slint::platform::{Key, PointerEventButton, WindowEvent};
+        i_slint_backend_testing::init_no_event_loop();
+        let window = PlayerWindow::new().unwrap();
+        window.window().set_size(LogicalSize::new(1280.0, 752.0));
+        let library = window.global::<Library>();
+        let seen: Rc<RefCell<Vec<(bool, bool, String)>>> = Rc::default();
+        let recorded = seen.clone();
+        library.on_filter(move |unplayed, favorites, genre| {
+            recorded
+                .borrow_mut()
+                .push((unplayed, favorites, genre.to_string()));
+        });
+        let choice = |id: &str, title: &str| LibraryChoice {
+            id: id.into(),
+            title: title.into(),
+            detail: SharedString::new(),
+        };
+        let row = LibraryRow {
+            id: "line-0".into(),
+            title: SharedString::new(),
+            cards: ModelRc::new(VecModel::from(vec![LibraryCard {
+                id: "m1".into(),
+                kind: "movie".into(),
+                title: "Night Signal".into(),
+                aspect: 2.0 / 3.0,
+                progress: -1.0,
+                ..Default::default()
+            }])),
+        };
+        library.set_signed_in(true);
+        library.set_shown(true);
+        library.set_page("grid".into());
+        library.set_title("Movies".into());
+        library.set_tab("movies".into());
+        library.set_sorts(ModelRc::new(VecModel::from(vec![choice("name", "Name")])));
+        library.set_sort("name".into());
+        library.set_unplayed_filter(true);
+        library.set_unplayed_only(true);
+        library.set_favorites_only(false);
+        library.set_genres(ModelRc::new(VecModel::from(vec![
+            choice("g-action", "Action"),
+            choice("g-scifi", "Sci-Fi"),
+        ])));
+        library.set_genre(SharedString::new());
+        library.set_rows(ModelRc::new(VecModel::from(vec![row])));
+        window.show().unwrap();
+        i_slint_core::window::WindowInner::from_pub(window.window()).ensure_tree_instantiated();
+
+        let press_key = |key: Key| {
+            let text = SharedString::from(key);
+            window
+                .window()
+                .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+            window
+                .window()
+                .dispatch_event(WindowEvent::KeyReleased { text });
+        };
+        let click = |x: f32, y: f32| {
+            let position = slint::LogicalPosition::new(x, y);
+            let button = PointerEventButton::Left;
+            let w = window.window();
+            w.dispatch_event(WindowEvent::PointerMoved { position });
+            w.dispatch_event(WindowEvent::PointerPressed { position, button });
+            w.dispatch_event(WindowEvent::PointerReleased { position, button });
+        };
+
+        // Tab to GenreMenu (past SortMenu), open it with Return, and pick
+        // Sci-Fi (All Genres -> Action -> Sci-Fi, skipping the separator).
+        for _ in 0..8 {
+            press_key(Key::Tab);
+            press_key(Key::Return);
+            // If GenreMenu opened, Down x3 + Return selects Sci-Fi.
+            press_key(Key::DownArrow);
+            press_key(Key::DownArrow);
+            press_key(Key::DownArrow);
+            press_key(Key::Return);
+            if !seen.borrow().is_empty() {
+                break;
+            }
+        }
+        assert_eq!(*seen.borrow(), [(true, false, "g-scifi".to_owned())]);
+
+        // With a genre active and no matching movies, Clear Filters in the
+        // centered Notice clears all three filters in one callback.
+        seen.borrow_mut().clear();
+        library.set_genre("g-scifi".into());
+        library.set_rows(ModelRc::new(VecModel::default()));
+        i_slint_core::window::WindowInner::from_pub(window.window()).ensure_tree_instantiated();
+        click(640.0, 491.0);
+        assert_eq!(*seen.borrow(), [(false, false, String::new())]);
+        window.hide().unwrap();
     }
 }

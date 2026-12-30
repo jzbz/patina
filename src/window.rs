@@ -10287,7 +10287,7 @@ mod tests {
         });
         let counted = toggles.clone();
         let weak = window.as_weak();
-        library.on_filter(move |_, favorites| {
+        library.on_filter(move |_, favorites, _| {
             let window = weak.unwrap();
             let library = window.global::<Library>();
             counted.set(counted.get() + 1);

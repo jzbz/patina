@@ -225,7 +225,7 @@ shows the library.
 | Page | Requests |
 | --- | --- |
 | Home | `GET /UserItems/Resume?mediaTypes=Video`, `GET /Shows/NextUp`, `GET /Items/Latest?parentId=…` per library, `GET /UserViews` |
-| A library | `GET /Items?parentId=…&includeItemTypes=…&recursive=true&sortBy=…&startIndex=…&limit=…`, in pages as it scrolls |
+| A library | `GET /Items?parentId=…&includeItemTypes=…&recursive=true&sortBy=…&startIndex=…&limit=…` (with `genreIds=…` when filtered by genre), in pages as it scrolls; movie genres from `GET /Genres?parentId=…&includeItemTypes=Movie` |
 | A show | `GET /Shows/{id}/Seasons`, `GET /Shows/{id}/Episodes?seasonId=…` |
 | An item | `GET /Items/{id}` (every field: media sources, chapters, people); for a film or a show, More Like This from `GET /Items/{id}/Similar` |
 | A collection | `GET /Items?parentId=…` |
