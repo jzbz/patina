@@ -59,7 +59,7 @@ smithay-clipboard = "0.7.3"
 wayland-backend = { version = "0.3.17", features = ["client_system"] }
 wayland-client = "0.31.15"
 wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
-zbus = { version = "6.6.0", default-features = false, features = ["default-rt", "service"] }
+zbus = { version = "6.10.0", default-features = false, features = ["default-rt", "service"] }
 zbus-secret-service-keyring-store = { version = "1.0.1", features = ["rt-async-io-crypto-rust"] }
 
 [target.'cfg(windows)'.dependencies]
